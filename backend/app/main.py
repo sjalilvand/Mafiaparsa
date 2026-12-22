@@ -1,3 +1,4 @@
+from app.routers import role_avatars
 """FastAPI application assembly.
 
 - REST routers (auth, users, rooms, scenarios, games, chat, ranking, admin)
@@ -67,16 +68,27 @@ app.add_middleware(
 )
 
 app.include_router(auth_router)
+app.include_router(role_avatars.router)
 app.include_router(users_router)
+app.include_router(role_avatars.router)
 app.include_router(shop_router)
+app.include_router(role_avatars.router)
 app.include_router(rooms_router)
+app.include_router(role_avatars.router)
 app.include_router(scenarios_router)
+app.include_router(role_avatars.router)
 app.include_router(game_router)
+app.include_router(role_avatars.router)
 app.include_router(chat_router)
+app.include_router(role_avatars.router)
 app.include_router(reports_router)
+app.include_router(role_avatars.router)
 app.include_router(ranking_router)
+app.include_router(role_avatars.router)
 app.include_router(admin_router)
+app.include_router(role_avatars.router)
 app.include_router(realtime_router)
+app.include_router(role_avatars.router)
 
 
 @app.get("/api/health", tags=["meta"])
@@ -102,4 +114,5 @@ if (FRONTEND_DIST / "assets").exists():
         if full_path and candidate.is_file():
             return FileResponse(candidate)
         return FileResponse(FRONTEND_DIST / "index.html")
+
 

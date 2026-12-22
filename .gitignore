@@ -26,3 +26,6 @@ backend/.env
 backend/*.db*
 backend/*.bak_*
 frontend/src/*.bak_*
+
+mafia_main.bundle
+*.bak_*
