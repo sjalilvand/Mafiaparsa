@@ -1,3 +1,4 @@
+import { ProfileAvatarUploader } from '../components/ProfileAvatarUploader'
 // Profile: stats, badges, editable identity, recent game history.
 
 import { useCallback, useEffect, useState } from 'react'
@@ -48,6 +49,7 @@ export default function Profile() {
   return (
     <>
       <div className="page-head"><h1>پروفایل من</h1></div>
+      <ProfileAvatarUploader />
       <div className="card">
         <div className="row" style={{ gap: 16 }}>
           <div className="avatar" style={{ width: 64, height: 64, fontSize: '1.6rem' }}>
@@ -97,3 +99,4 @@ export default function Profile() {
     </>
   )
 }
+

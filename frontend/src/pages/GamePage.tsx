@@ -1,3 +1,4 @@
+import { GameStageOverlay } from '../components/GameStageOverlay'
 // Main game page: phase banner + timer, role card, night actions, voting,
 // chat, voice (WebRTC) and narrator controls.
 
@@ -362,3 +363,4 @@ function eventText(type: string, payload: Record<string, unknown>): string {
       return type
   }
 }
+
