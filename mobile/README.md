@@ -7,20 +7,30 @@
 1. نصب Flutter SDK: https://docs.flutter.dev/get-started/install/windows
 2. `flutter doctor` باید بدون خطای Android toolchain باشد (Android Studio / SDK).
 
-## اجرا و بیلد APK
+## اجرا و بیلد APK (اسکریپت آماده — توصیه‌شده)
+
+اسکریپت `deploy\fix-mobile.ps1` همه کارها را انجام می‌دهد: ساخت پلتفرم اندروید، افزودن مجوز `INTERNET`، فعال‌سازی ترافیک `http://` (cleartext) و بیلد:
 
 ```powershell
-cd C:\mafiaparsa\mobile
-flutter create . --platforms=android   # یک بار: فایل‌های پلتفرم android/ ساخته می‌شوند
-flutter pub get
+cd C:\mafiaparsa
+.\deploy\fix-mobile.ps1 -Build                                   # بیلد APK رلیز
+# APK خروجی: mobile\build\app\outputs\flutter-apk\app-release.apk
 
-# آدرس سرور خودتان (پیش‌فرض: http://130.185.73.157:8030)
-flutter run --dart-define=MAFIA_BASE_URL=http://130.185.73.157:8030
-
-# بیلد نهایی
-flutter build apk --release --dart-define=MAFIA_BASE_URL=http://130.185.73.157:8030
-# خروجی: build/app/outputs/flutter-apk/app-release.apk
+.\deploy\fix-mobile.ps1 -Run                                     # اجرا روی گوشی/شبیه‌ساز
+.\deploy\fix-mobile.ps1 -BaseUrl http://192.168.1.10:8030 -Build # آدرس دلخواه سرور
 ```
+
+## چرا در موبایل خطا می‌داد؟
+
+اندروید ۹ به بالا دو محدودیت دارد که اپ را روی سرورِ `http://` (بدون HTTPS) از کار می‌اندازد:
+
+1. **مسدودی cleartext:** ترافیک `http://` به‌صورت پیش‌فرض بسته است → خطای `SocketException` / «Connection closed» هنگام ورود.
+2. **نبود مجوز INTERNET در APK رلیز:** فایل‌های پیش‌فرض `flutter create` این مجوز را فقط در نسخه debug می‌دهند.
+
+`fix-mobile.ps1` هر دو را در `AndroidManifest.xml` اصلاح می‌کند؛ بدون آن اپِ رلیز هیچ درخواستی به سرور نمی‌تواند بفرستد. اگر بعد از این هم خطا دیدید:
+
+- مطمئن شوید گوشی به همان سرور دسترسی دارد (آدرس `MAFIA_BASE_URL` را با `-BaseUrl` بدهید؛ هرگز `localhost` نگذارید).
+- خطای دقیق را از صفحه ورود کپی کنید (`error` زیر فرم نمایش داده می‌شود).
 
 ## نکته‌ها
 

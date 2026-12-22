@@ -50,7 +50,7 @@ export default function CreateRoom() {
           password: form.password || undefined,
         }),
       })
-      navigate(`/room/${room.id}`)
+      navigate(`/rooms/${room.id}/wait`)
     } catch (e) {
       setError((e as Error).message)
     } finally {

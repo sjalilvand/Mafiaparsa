@@ -29,7 +29,7 @@ export default function Lobby() {
     setError('')
     try {
       await api(`/api/rooms/${roomId}/join`, { method: 'POST', body: JSON.stringify({ password: password ?? null }) })
-      navigate(`/room/${roomId}`)
+      navigate(`/rooms/${roomId}/wait`)
     } catch (e) {
       setError((e as Error).message)
       if ((e as Error).message.includes('رمز')) {
@@ -53,13 +53,13 @@ export default function Lobby() {
         body: JSON.stringify({ invite_code: code, password: password ?? null }),
       })
       // The backend always answers with room_id now; guard anyway so the UI
-      // never navigates to /room/undefined (which 422s).
+      // never navigates to a missing room page.
       const roomId = res.id ?? res.room_id
       if (!roomId) {
         setError('اتاق پیدا نشد؛ کد دعوت را بررسی کنید.')
         return
       }
-      navigate(`/room/${roomId}`)
+      navigate(`/rooms/${roomId}/wait`)
     } catch (e) {
       const msg = (e as Error).message
       setError(msg)
