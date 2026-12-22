@@ -6,7 +6,8 @@
 #   & C:\mafiaparsa\deploy\start-mafiaparsa.ps1 -Port 8000
 
 param(
-    [int]$Port = 8030
+    [int]$Port = 8030,
+    [switch]$KillPort
 )
 
 $ErrorActionPreference = "Stop"
@@ -48,11 +49,24 @@ if (Test-Path $envFile) {
 
 if (-not $env:OTP_DEV_MODE) { $env:OTP_DEV_MODE = "true" }
 
-# Port check with a clear, actionable message.
-$listener = Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue
-if ($listener) {
-    Write-Error ("Port $Port is already in use. Options:" +
-        "  stop the other process,  OR run:  & C:\mafiaparsa\deploy\start-mafiaparsa.ps1 -Port 8031")
+# Port check with a clear, actionable message (and optional auto-kill of stale python).
+$conn = Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue |
+    Select-Object -First 1
+if ($conn) {
+    $proc = Get-Process -Id $conn.OwningProcess -ErrorAction SilentlyContinue
+    $pname = "unknown"
+    if ($proc) { $pname = $proc.ProcessName }
+    $occPid = $conn.OwningProcess
+    if ($KillPort -and $pname -match '^python') {
+        Stop-Process -Id $occPid -Force
+        Write-Host "Killed stale python process '$pname' (PID $occPid) that held port $Port." -ForegroundColor Green
+        Start-Sleep -Seconds 1
+    } else {
+        Write-Error ("Port $Port is in use by '$pname' (PID $occPid)." +
+            "  Fix automatically:  & C:\mafiaparsa\deploy\start-mafiaparsa.ps1 -Port $Port -KillPort" +
+            "   OR kill manually:  Stop-Process -Id $occPid -Force" +
+            "   OR pick another port:  & C:\mafiaparsa\deploy\start-mafiaparsa.ps1 -Port 8031")
+    }
 }
 
 New-Item -ItemType Directory -Path (Join-Path $RepoRoot "logs") -Force | Out-Null

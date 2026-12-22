@@ -7,7 +7,8 @@
 #   & C:\mafiaparsa\deploy\run.ps1 -Port 8030
 
 param(
-    [int]$Port = 8000
+    [int]$Port = 8000,
+    [switch]$KillPort
 )
 
 $ErrorActionPreference = "Stop"
@@ -42,12 +43,24 @@ if ($LASTEXITCODE -ne 0) {
     if ($LASTEXITCODE -ne 0) { Write-Error "pip install failed." }
 }
 
-# Port check: Docker containers from 'docker compose up' usually hold :8000
-# (bind error winerror 10013 / 10048). Stop them or pick another port.
-$listener = Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue
-if ($listener) {
-    Write-Error ("Port $Port is already in use. If Docker is running the stack, stop it first:" +
-        "  docker compose down    OR run on another port:  .\deploy\run.ps1 -Port 8001")
+# Port check with a clear, actionable message (and optional auto-kill of stale python).
+$conn = Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue |
+    Select-Object -First 1
+if ($conn) {
+    $proc = Get-Process -Id $conn.OwningProcess -ErrorAction SilentlyContinue
+    $pname = "unknown"
+    if ($proc) { $pname = $proc.ProcessName }
+    $occPid = $conn.OwningProcess
+    if ($KillPort -and $pname -match '^python') {
+        Stop-Process -Id $occPid -Force
+        Write-Host "Killed stale python process '$pname' (PID $occPid) that held port $Port." -ForegroundColor Green
+        Start-Sleep -Seconds 1
+    } else {
+        Write-Error ("Port $Port is in use by '$pname' (PID $occPid)." +
+            "  Fix automatically:  .\deploy\run.ps1 -Port $Port -KillPort" +
+            "   OR kill manually:  Stop-Process -Id $occPid -Force" +
+            "   OR pick another port:  .\deploy\run.ps1 -Port 8001")
+    }
 }
 
 $env:OTP_DEV_MODE = if ($env:OTP_DEV_MODE) { $env:OTP_DEV_MODE } else { "true" }

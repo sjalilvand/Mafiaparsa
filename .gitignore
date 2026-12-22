@@ -27,5 +27,9 @@ backend/*.db*
 backend/*.bak_*
 frontend/src/*.bak_*
 
+# --- Flutter / Mobile ---
+mobile/.dart_tool/
+mobile/build/
+
 mafia_main.bundle
 *.bak_*
