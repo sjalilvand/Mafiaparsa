@@ -38,6 +38,7 @@ def message_out(db: Session, m: ChatMessage) -> dict:
         "id": m.id,
         "room_id": m.room_id,
         "channel": m.channel,
+        "kind": m.kind,
         "sender_id": m.sender_id,
         "sender_username": (sender.username if sender and sender.username else ("سیستم" if sender is None else f"کاربر {m.sender_id}")),
         "target_user_id": m.target_user_id,
@@ -146,6 +147,15 @@ async def send_message(
             raise HTTPException(status_code=403, detail="تماشاگر نمی‌تواند در چت عمومی بنویسد.")
         if game and game.status == "running" and game.phase not in PUBLIC_WRITE_PHASES:
             raise HTTPException(status_code=403, detail="در این مرحله امکان گفت‌وگوی عمومی نیست؛ از چت مافیا استفاده کنید.")
+        # باز/بستن پیام‌ها توسط میزبان/ناظر + بسته بودن پیام بازیکن توسط ناظر
+        if not room.chat_open and not (room.host_id == user.id or user.is_admin):
+            if not (member.is_moderator):
+                raise HTTPException(status_code=403, detail="پیام‌های این اتاق بسته شده است.")
+        if gp is not None and (gp.chat_muted or gp.silenced):
+            raise HTTPException(status_code=403, detail="پیام‌رسانی شما در این بازی بسته است.")
+        if body.kind == "sticker":
+            if not room.stickers_open:
+                raise HTTPException(status_code=403, detail="استیکرها در این اتاق بسته شده است.")
         audience = None  # broadcast to the whole room
 
     msg = ChatMessage(
@@ -153,6 +163,7 @@ async def send_message(
         game_id=game.id if game else None,
         sender_id=user.id,
         channel=body.channel,
+        kind=body.kind if body.kind in ("text", "sticker") else "text",
         target_user_id=body.target_user_id if body.channel == "private" else None,
         content=body.content,
         created_at=utcnow(),

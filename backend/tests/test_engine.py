@@ -136,13 +136,16 @@ def test_voting_executes_and_citizens_win(db_session):
     # Round 1: mafia kills a citizen; town executes the godfather.
     engine.advance(db, game)  # -> night round 1
     engine.submit_action(db, game, godfather, "kill", citizens[0].id)
-    engine.advance(db, game)  # -> day
+    engine.advance(db, game)  # night -> day
+    engine.advance(db, game)  # day -> defense nomination
     engine.advance(db, game)  # -> voting
     assert game.phase == "voting"
     alive = [gp for gp in gps if gp.is_alive]
     for gp in alive:
         engine.submit_vote(db, game, gp, godfather.id)
-    engine.advance(db, game)  # resolve votes -> round 2 night
+    engine.advance(db, game)  # resolve votes -> will (وصیت)
+    assert game.phase == "will"
+    engine.advance(db, game)  # will -> round 2 night
     db.commit()
     assert godfather.is_alive is False
     assert game.round_number == 2
@@ -150,7 +153,8 @@ def test_voting_executes_and_citizens_win(db_session):
     # Round 2: mafia kills a citizen; town executes the last mafia -> citizens win.
     engine.submit_action(db, game, mafia, "kill", citizens[1].id)
     engine.advance(db, game)  # night -> day (citizens[1] dies)
-    engine.advance(db, game)  # day -> voting
+    engine.advance(db, game)  # day -> defense nomination
+    engine.advance(db, game)  # -> voting
     alive = [gp for gp in _gps(db, game.id) if gp.is_alive]
     for gp in alive:
         engine.submit_vote(db, game, gp, mafia.id)
@@ -179,6 +183,7 @@ def test_tie_no_execution(db_session):
 
     engine.advance(db, game)  # -> night (no night actions submitted)
     engine.advance(db, game)  # -> day (nobody died)
+    engine.advance(db, game)  # -> defense nomination
     engine.advance(db, game)  # -> voting
     alive = [gp for gp in gps if gp.is_alive]
     half = len(alive) // 2
@@ -205,6 +210,7 @@ def test_double_vote_rejected(db_session):
 
     engine.advance(db, game)  # night
     engine.advance(db, game)  # day
+    engine.advance(db, game)  # defense nomination
     engine.advance(db, game)  # voting
     a, b = gps[0], gps[1]
     engine.submit_vote(db, game, a, b.id)  # first vote ok (upsert)

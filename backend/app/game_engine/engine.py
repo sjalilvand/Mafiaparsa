@@ -28,6 +28,9 @@ from app.models import (
     GameEvent,
     GamePlayer,
     GameRound,
+    Challenge,
+    DefenseVote,
+    ModerationAction,
     Role,
     RoleAction,
     Room,
@@ -46,15 +49,28 @@ from app.ws import manager
 # Roles that act at night and their action types.
 NIGHT_ACTION_TYPES = {
     "doctor": "heal",
+    "guard": "protect",
+    "bulletproof": "protect",
     "detective": "interrogate",
+    "investigator": "investigate",
+    "researcher": "info",
     "natasha": "silence",
     "mafia": "kill",
     "godfather": "kill",
+    "nano": "kill",
+    "sniper": "shoot",
+    "hostage_taker": "hostage",
+    "shayad": "falsify",
 }
 # Night resolution priority (lower runs first).
-NIGHT_PRIORITY = {"natasha": 10, "doctor": 20, "godfather": 30, "mafia": 31, "detective": 40}
+NIGHT_PRIORITY = {
+    "natasha": 10, "guard": 15, "bulletproof": 16, "doctor": 20, "hostage_taker": 25,
+    "shayad": 26, "godfather": 30, "investigator": 30, "mafia": 31, "nano": 31,
+    "sniper": 32, "detective": 40, "researcher": 45,
+}
 
 INTRODUCTION_SECONDS = 15
+WILL_SECONDS = 60  # فرصت وصیت بازیکن حذف‌شده
 
 TIMERS: dict[int, asyncio.Task] = {}
 
@@ -175,6 +191,9 @@ def start_game(db: Session, room: Room) -> tuple[Game, list[dict]]:
         raise ValueError("ترکیب نقش‌های سناریو با تعداد بازیکنان هم‌خوانی ندارد.")
     random.shuffle(bag)
 
+    # Seats follow the waiting-room chair numbers when the host arranged them.
+    ordered = sorted(members, key=lambda m: (m.seat_number if m.seat_number else 10**6, m.joined_at))
+
     game = Game(room_id=room.id, scenario_version_id=version.id, phase="role_assignment", status="running")
     db.add(game)
     db.commit()
@@ -182,8 +201,12 @@ def start_game(db: Session, room: Room) -> tuple[Game, list[dict]]:
 
     broadcasts: list[dict] = []
     players: list[GamePlayer] = []
-    for seat, member in enumerate(members, start=1):
+    role_cache0 = {r.id: r for r in db.query(Role).all()}
+    sniper_bullets = int((version.config or {}).get("sniper_bullets", 0))
+    for seat, member in enumerate(ordered, start=1):
         gp = GamePlayer(game_id=game.id, user_id=member.user_id, role_id=bag[seat - 1], seat=seat)
+        if role_cache0[gp.role_id].code == "sniper":
+            gp.bullets = sniper_bullets
         db.add(gp)
         players.append(gp)
     db.commit()
@@ -265,7 +288,7 @@ def begin_round(db: Session, game: Game, broadcasts: list[dict]) -> None:
     db.refresh(rnd)
     game.phase = "night"
     game.phase_ends_at = utcnow() + timedelta(seconds=room.night_duration)
-    _broadcast_phase(db, game, broadcasts, narrator_text=f"شب {fa_round(game.round_number)} شد؛ نقش‌های شبانه اقدام کنند.")
+    _broadcast_phase(db, game, broadcasts, narrator_text=f"شب {fa_round(game.round_number)} شد؛ شهر به خواب می‌رود. نقش‌های شبانه بیدار شوید!")
 
 
 def fa_round(n: int) -> str:
@@ -274,6 +297,19 @@ def fa_round(n: int) -> str:
 
 
 # ------------------------------------------------------------------ night --
+def _investigator_chain(db: Session, game: Game, dead: GamePlayer, deaths: list[GamePlayer]) -> None:
+    """محقق حذف شد؟ آخرین نفر نشان‌گذاری‌شده نیز همراه او از بازی خارج می‌شود."""
+    role = db.get(Role, dead.role_id)
+    if role is None or role.code != "investigator":
+        return
+    for gp in db.query(GamePlayer).filter(GamePlayer.game_id == game.id, GamePlayer.marked.is_(True),
+                                          GamePlayer.is_alive.is_(True)).all():
+        if gp.id != dead.id:
+            gp.is_alive = False
+            gp.marked = False
+            deaths.append(gp)
+
+
 def resolve_night(db: Session, game: Game, broadcasts: list[dict]) -> None:
     version = db.get(ScenarioVersion, game.scenario_version_id)
     config = {**DEFAULT_CONFIG, **(version.config or {})}
@@ -281,64 +317,181 @@ def resolve_night(db: Session, game: Game, broadcasts: list[dict]) -> None:
     actions = db.query(RoleAction).filter(RoleAction.round_id == rnd.id, RoleAction.status == "pending").all()
     role_cache = {r.id: r for r in db.query(Role).all()}
 
-    # 1) Natasha silences: victims' own night actions are voided.
-    silenced_gp_ids: set[int] = set()
-    for act in actions:
-        role = role_cache[db.get(GamePlayer, act.actor_gp_id).role_id]
-        if role.code == "natasha":
-            silenced_gp_ids.add(act.target_gp_id)
+    # 0) new night: hostage/round silences expire; moderator silences re-applied.
+    players = db.query(GamePlayer).filter(GamePlayer.game_id == game.id, GamePlayer.is_spectator.is_(False)).all()
+    gp_by_id = {gp.id: gp for gp in players}
+    for gp in players:
+        gp.silenced = False
+    for ma in db.query(ModerationAction).filter(ModerationAction.game_id == game.id,
+                                                ModerationAction.action == "silence",
+                                                ModerationAction.status == "done").all():
+        tgt = gp_by_id.get(ma.target_gp_id)
+        if tgt is not None and tgt.is_alive:
+            tgt.silenced = True
 
-    # 2) Aggregate the mafia kill: godfather overrides, else the latest valid kill.
+    def role_of(gp_id: int) -> Role:
+        return role_cache[gp_by_id[gp_id].role_id]
+
+    # 1) Natasha silences: victims' own night actions are voided; hostage_taker
+    #    mutes the victim's day chat and voids their night action as well.
+    voided_actor_ids: set[int] = set()
+    for act in actions:
+        if act.actor_gp_id in voided_actor_ids:
+            continue
+        code = role_of(act.actor_gp_id).code
+        if code == "natasha" and act.action_type == "silence":
+            voided_actor_ids.add(act.target_gp_id)
+
+    # 2) moderator pending night kills / kicks — the moderator sits above the
+    #    rules: doctor/guard/nakaver cannot save these targets.
+    mod_deaths: list[GamePlayer] = []
+    for ma in db.query(ModerationAction).filter(
+            ModerationAction.game_id == game.id, ModerationAction.status == "pending",
+            ModerationAction.action.in_(["kill_night", "kick_night"])).all():
+        ma.status = "done"
+        tgt = gp_by_id.get(ma.target_gp_id)
+        if tgt is not None and tgt.is_alive:
+            tgt.is_alive = False
+            tgt.kicked = ma.action == "kick_night"
+            mod_deaths.append(tgt)
+            _event(db, game, "moderation_kill", {"user_id": tgt.user_id, "kind": ma.action},
+                   visibility="all")
+
+    # 3) Aggregate the mafia kill: godfather overrides, else the latest valid kill.
     kill_action: RoleAction | None = None
     for act in sorted(actions, key=lambda a: as_utc(a.created_at) or utcnow()):
-        actor = db.get(GamePlayer, act.actor_gp_id)
-        role = role_cache[actor.role_id]
-        if act.actor_gp_id in silenced_gp_ids:
+        if act.actor_gp_id in voided_actor_ids:
             act.status = "void"
             continue
-        if role.code == "godfather" and act.action_type == "kill":
-            kill_action = act
-        elif role.code == "mafia" and act.action_type == "kill" and kill_action is None:
-            kill_action = act
+        code = role_of(act.actor_gp_id).code
+        if act.action_type == "kill":
+            if code == "godfather":
+                kill_action = act
+            elif code in ("mafia", "nano") and kill_action is None:
+                kill_action = act
 
-    # 3) Doctor heal (latest valid heal).
-    heal_action = None
+    # 4) sniper shot: an independent citizen-side kill (consumes one bullet).
+    shoot_action: RoleAction | None = None
     for act in actions:
-        actor = db.get(GamePlayer, act.actor_gp_id)
-        if act.actor_gp_id in silenced_gp_ids:
+        if act.actor_gp_id in voided_actor_ids:
+            act.status = "void"
             continue
-        if role_cache[actor.role_id].code == "doctor" and act.action_type == "heal":
+        if role_of(act.actor_gp_id).code == "sniper" and act.action_type == "shoot":
+            sniper_gp = gp_by_id[act.actor_gp_id]
+            if (sniper_gp.bullets or 0) > 0:
+                sniper_gp.bullets -= 1
+                shoot_action = act
+            else:
+                act.status = "void"  # no bullets left
+
+    # 5) protections: guard / bulletproof (protect) + doctor heal.
+    guard_action = bullet_action = heal_action = None
+    for act in actions:
+        if act.actor_gp_id in voided_actor_ids:
+            continue
+        code = role_of(act.actor_gp_id).code
+        if act.action_type == "protect" and code == "guard" and guard_action is None:
+            guard_action = act
+        elif act.action_type == "protect" and code == "bulletproof" and bullet_action is None:
+            bullet_action = act
+        elif act.action_type == "heal" and code == "doctor":
             if heal_action is None or (as_utc(act.created_at) or utcnow()) > (as_utc(heal_action.created_at) or utcnow()):
                 heal_action = act
+    protected_ids = {a.target_gp_id for a in (guard_action, bullet_action) if a is not None and a.target_gp_id}
 
-    # 4) Deaths: the mafia target dies unless healed.
     deaths: list[GamePlayer] = []
-    if kill_action is not None and kill_action.target_gp_id is not None:
-        if heal_action is None or heal_action.target_gp_id != kill_action.target_gp_id:
-            victim = db.get(GamePlayer, kill_action.target_gp_id)
-            if victim.is_alive:
-                victim.is_alive = False
-                deaths.append(victim)
 
-    # 5) Detective interrogation — godfather reads as citizen (classic rule).
+    def _apply_kill(target_gp_id: int | None) -> None:
+        if target_gp_id is None:
+            return
+        victim = gp_by_id.get(target_gp_id)
+        if victim is None or not victim.is_alive:
+            return
+        if heal_action is not None and heal_action.target_gp_id == victim.id:
+            return  # پزشک نجات داد
+        if victim.id in protected_ids:
+            return  # نگهبان/رویین‌تن حفاظت کرد
+        if role_of(victim.id).code == "nakaver" and not victim.shield_used:
+            victim.shield_used = True  # سپر یک‌باره ناکاور مصرف شد
+            return
+        if bullet_action is not None and bullet_action.target_gp_id == victim.id:
+            bodyguard = gp_by_id[bullet_action.actor_gp_id]
+            if bodyguard.is_alive and bodyguard.id != victim.id:
+                bodyguard.is_alive = False  # رویین‌تن جان خود را فدا می‌کند
+                deaths.append(bodyguard)
+                return
+        victim.is_alive = False
+        deaths.append(victim)
+
+    _apply_kill(kill_action.target_gp_id if kill_action is not None else None)
+    _apply_kill(shoot_action.target_gp_id if shoot_action is not None else None)
+
+    # 6) shayad falsification: detective's interrogation of tonight's target
+    #    reports «شهروند» instead of the truth.
+    falsified_ids = {act.target_gp_id for act in actions
+                     if act.actor_gp_id not in voided_actor_ids
+                     and role_of(act.actor_gp_id).code == "shayad" and act.target_gp_id}
+
+    # 7) information roles: detective / researcher / investigator.
     for act in actions:
-        actor = db.get(GamePlayer, act.actor_gp_id)
-        role = role_cache[actor.role_id]
-        if role.code == "detective" and act.action_type == "interrogate" and act.target_gp_id:
-            target = db.get(GamePlayer, act.target_gp_id)
-            trole = role_cache[target.role_id]
-            is_mafia = trole.group == "mafia" and trole.code != "godfather"
-            _event(db, game, "interrogate_result",
-                   {"target_user_id": target.user_id, "is_mafia": is_mafia},
-                   visibility="private", target_user_id=actor.user_id)
-            broadcasts.append(_msg([actor.user_id], "game.action_result", {
-                "action": "interrogate",
-                "target_user_id": target.user_id,
-                "result": "mafia" if is_mafia else "citizen",
-            }))
+        actor = gp_by_id[act.actor_gp_id]
+        code = role_of(act.actor_gp_id).code
+        if act.actor_gp_id in voided_actor_ids or actor.silenced:
+            act.status = "void" if act.status == "pending" else act.status
+            continue
+        if code == "detective" and act.action_type == "interrogate" and act.target_gp_id:
+            target = gp_by_id.get(act.target_gp_id)
+            if target is not None:
+                trole = role_of(target.id)
+                is_mafia = trole.group == "mafia" and trole.code != "godfather"
+                if target.id in falsified_ids:
+                    is_mafia = False  # شیاد استعلام را خراب کرد
+                _event(db, game, "interrogate_result",
+                       {"target_user_id": target.user_id, "is_mafia": is_mafia},
+                       visibility="private", target_user_id=actor.user_id)
+                broadcasts.append(_msg([actor.user_id], "game.action_result", {
+                    "action": "interrogate", "target_user_id": target.user_id,
+                    "result": "mafia" if is_mafia else "citizen",
+                }))
+        elif code == "researcher" and act.action_type == "info" and act.target_gp_id:
+            target = gp_by_id.get(act.target_gp_id)
+            if target is not None:
+                truth = role_of(target.id).group == "mafia"
+                reported = truth
+                if random.random() < float(config.get("research_false_rate", 0.25)):
+                    reported = not truth  # بازپرس گاهی اطلاعات نادرست می‌گیرد
+                _event(db, game, "info_result",
+                       {"target_user_id": target.user_id, "group": "mafia" if reported else "citizen",
+                        "reliable": reported == truth},
+                       visibility="private", target_user_id=actor.user_id)
+                broadcasts.append(_msg([actor.user_id], "game.action_result", {
+                    "action": "info", "target_user_id": target.user_id,
+                    "result": "mafia" if reported else "citizen",
+                }))
+        elif code == "investigator" and act.action_type == "investigate" and act.target_gp_id:
+            for gp in players:
+                gp.marked = False
+            target = gp_by_id.get(act.target_gp_id)
+            if target is not None and target.is_alive:
+                target.marked = True
+                _event(db, game, "investigator_mark",
+                       {"target_user_id": target.user_id},
+                       visibility="private", target_user_id=actor.user_id)
+                broadcasts.append(_msg([actor.user_id], "game.action_result", {
+                    "action": "investigate", "target_user_id": target.user_id,
+                    "result": "marked",
+                }))
+        elif code == "hostage_taker" and act.action_type == "hostage" and act.target_gp_id:
+            target = gp_by_id.get(act.target_gp_id)
+            if target is not None and target.is_alive and target.id != act.actor_gp_id:
+                target.silenced = True  # فردا نمی‌تواند صحبت کند و اقدامش باطل است
         if act.status == "pending":
             act.status = "resolved"
             act.resolved_at = utcnow()
+
+    # 8) محقق از بازی خارج شد؟ نشان‌گذاری‌اش هم با او حذف می‌شود.
+    for gp in list(deaths):
+        _investigator_chain(db, game, gp, deaths)
     db.commit()
 
     # 6) Morning announcement.
@@ -356,10 +509,10 @@ def resolve_night(db: Session, game: Game, broadcasts: list[dict]) -> None:
                 info["role_title"] = role.title
             death_info.append(info)
         _event(db, game, "deaths", {"players": death_info})
-        text = "صبح شد. " + "، ".join(f"{d['username']} از بازی خارج شد" for d in death_info)
+        text = "روز می‌شود؛ شهر بیدار شو. " + "، ".join(f"{d['username']} از بازی خارج شد" for d in death_info)
     else:
         _event(db, game, "deaths", {"players": []})
-        text = "صبح شد؛ شب بدون حذف گذشت."
+        text = "روز می‌شود؛ شهر بیدار شو. شب بدون حذف گذشت."
     _system_chat(db, room.id, game.id, text)
     _broadcast_phase(db, game, broadcasts, narrator_text=text)
 
@@ -398,10 +551,17 @@ def resolve_voting(db: Session, game: Game, broadcasts: list[dict]) -> None:
 
     executed_gp: GamePlayer | None = None
     tie = False
+    under_half = False
+    alive_count = db.query(GamePlayer).filter(GamePlayer.game_id == game.id,
+                                              GamePlayer.is_alive.is_(True),
+                                              GamePlayer.is_spectator.is_(False)).count()
     if tally:
         top = max(tally.values())
         leaders = [gp_id for gp_id, c in tally.items() if c == top]
-        if len(leaders) == 1:
+        if top * 2 <= alive_count:
+            # قانون انتظارات: حذف فقط با رأی «بیشتر از نصفِ حاضرین»
+            under_half = True
+        elif len(leaders) == 1:
             executed_gp = db.get(GamePlayer, leaders[0])
         elif config.get("tie_rule", "no_execution") == "random_exec":
             executed_gp = db.get(GamePlayer, random.choice(leaders))
@@ -411,20 +571,25 @@ def resolve_voting(db: Session, game: Game, broadcasts: list[dict]) -> None:
     executed_info = None
     if executed_gp is not None:
         executed_gp.is_alive = False
+        executed_gp.on_defense = False
         role = role_cache[executed_gp.role_id]
         executed_info = {"user_id": executed_gp.user_id, "username": _username(db, executed_gp.user_id)}
         if config.get("reveal_role_on_exec", True):
             executed_info["role_title"] = role.title
 
-    rnd.result = {"tally": tally, "executed": executed_info, "tie": tie, "votes": summary}
+    rnd.result = {"tally": tally, "executed": executed_info, "tie": tie, "under_half": under_half, "votes": summary}
     db.commit()
 
-    _event(db, game, "vote_result", {"tally": tally, "executed": executed_info, "tie": tie, "votes": summary})
+    _event(db, game, "vote_result", {"tally": tally, "executed": executed_info, "tie": tie,
+                                     "under_half": under_half, "votes": summary})
     if executed_info is not None:
         text = f"رأی شهر: {executed_info['username']} از بازی حذف شد."
         _system_chat(db, game.room_id, game.id, text)
     elif tie:
         text = "رأی‌ها مساوی شد؛ طبق قوانین سناریو کسی حذف نمی‌شود."
+        _system_chat(db, game.room_id, game.id, text)
+    elif under_half:
+        text = "هیچ‌کس رأیِ بیش از نصف حاضرین را نیاورد؛ کسی حذف نمی‌شود."
         _system_chat(db, game.room_id, game.id, text)
     else:
         text = "هیچ رأی معتبری ثبت نشد؛ کسی حذف نمی‌شود."
@@ -438,9 +603,22 @@ def resolve_voting(db: Session, game: Game, broadcasts: list[dict]) -> None:
             return
 
     broadcasts.append(_msg(_room_user_ids(db, game.room_id), "game.vote_result",
-                           {"executed": executed_info, "tie": tie, "votes": summary}))
+                           {"executed": executed_info, "tie": tie, "under_half": under_half, "votes": summary}))
 
     if check_and_finish(db, game, broadcasts):
+        return
+
+    if executed_gp is not None:
+        # فرصت وصیت پیش از رفتن به شب
+        chain: list[GamePlayer] = []
+        _investigator_chain(db, game, executed_gp, chain)
+        game.phase = "will"
+        game.phase_ends_at = utcnow() + timedelta(seconds=WILL_SECONDS)
+        will_text = "فرصت وصیت: تا ۶۰ ثانیه می‌توانید وصیت خود را ثبت کنید."
+        _broadcast_phase(db, game, broadcasts, narrator_text=text + " " + will_text)
+        broadcasts.append(_msg(_room_user_ids(db, game.room_id), "game.will_open",
+                               {"game_id": game.id, "gp_id": executed_gp.id,
+                                "user_id": executed_gp.user_id, "seconds": WILL_SECONDS}))
         return
 
     begin_round(db, game, broadcasts)
@@ -556,6 +734,8 @@ def submit_action(db: Session, game: Game, actor_gp: GamePlayer, action_type: st
         raise ValueError("اقدام شبانه فقط در مرحله شب قابل ثبت است.")
     if not actor_gp.is_alive:
         raise ValueError("بازیکن حذف‌شده نمی‌تواند اقدام کند.")
+    if actor_gp.silenced:
+        raise ValueError("شما ساکت شده‌اید؛ اقدام شبانه شما این شب اثر ندارد.")
     role_cache = {r.id: r for r in db.query(Role).all()}
     role = role_cache[actor_gp.role_id]
     expected = NIGHT_ACTION_TYPES.get(role.code)
@@ -564,12 +744,16 @@ def submit_action(db: Session, game: Game, actor_gp: GamePlayer, action_type: st
     target = db.get(GamePlayer, target_gp_id)
     if target is None or target.game_id != game.id or not target.is_alive or target.is_spectator:
         raise ValueError("هدف نامعتبر است.")
-    if target.user_id == actor_gp.user_id and action_type != "heal":
+    if target.user_id == actor_gp.user_id and action_type != "heal" and action_type != "protect":
         raise ValueError("هدف نمی‌توانید خودتان باشید.")
     if action_type == "kill" and role_cache[target.role_id].group == "mafia":
         raise ValueError("مافیا نمی‌تواند به هم‌تیمی شلیک کند.")
     if action_type == "silence" and role_cache[target.role_id].group == "mafia":
         raise ValueError("ناتاشا نمی‌تواند عضو مافیا را ساکت کند.")
+    if action_type == "shoot" and (actor_gp.bullets or 0) <= 0:
+        raise ValueError("گلوله تفنگدار تمام شده است.")
+    if action_type in ("hostage", "falsify") and role_cache[target.role_id].group == "mafia":
+        raise ValueError("این اقدام روی هم‌تیمی قابل استفاده نیست.")
 
     rnd = db.query(GameRound).filter(GameRound.game_id == game.id, GameRound.round_number == game.round_number).first()
     existing = (
@@ -597,6 +781,14 @@ def submit_vote(db: Session, game: Game, voter_gp: GamePlayer, target_gp_id: int
         raise ValueError("رأی‌گیری باز نیست.")
     if not voter_gp.is_alive:
         raise ValueError("بازیکن حذف‌شده حق رأی ندارد.")
+    if not voter_gp.can_vote:
+        raise ValueError("ناظر حق رأی شما را گرفته است.")
+    if voter_gp.on_defense:
+        defenders = db.query(GamePlayer).filter(GamePlayer.game_id == game.id,
+                                                GamePlayer.on_defense.is_(True),
+                                                GamePlayer.is_alive.is_(True)).count()
+        if defenders <= 1:
+            raise ValueError("بازیکنِ تنها در سکوی دفاع حق رأی به دیگران ندارد.")
     target = None
     if target_gp_id is not None:
         target = db.get(GamePlayer, target_gp_id)
@@ -614,6 +806,172 @@ def submit_vote(db: Session, game: Game, voter_gp: GamePlayer, target_gp_id: int
     return [_msg([voter_gp.user_id], "game.vote_registered", payload)]
 
 
+# ------------------------------------------------- defense nomination vote --
+def submit_defense_vote(db: Session, game: Game, voter_gp: GamePlayer, target_gp_id: int | None) -> list[dict]:
+    """رأی‌گیری «چه کسی به دفاعیه برود»: با نصفِ حاضرین نامزد بالا می‌آید."""
+    if game.status != "running" or game.phase != "defense_nomination":
+        raise ValueError("رأی‌گیری دفاعیه باز نیست.")
+    if not voter_gp.is_alive:
+        raise ValueError("بازیکن حذف‌شده حق رأی ندارد.")
+    if not voter_gp.can_vote:
+        raise ValueError("ناظر حق رأی شما را گرفته است.")
+    target = None
+    if target_gp_id is not None:
+        target = db.get(GamePlayer, target_gp_id)
+        if target is None or target.game_id != game.id or not target.is_alive or target.is_spectator:
+            raise ValueError("هدف رأی نامعتبر است.")
+    rnd = db.query(GameRound).filter(GameRound.game_id == game.id, GameRound.round_number == game.round_number).first()
+    existing = db.query(DefenseVote).filter(DefenseVote.round_id == rnd.id,
+                                            DefenseVote.voter_gp_id == voter_gp.id).first()
+    if existing is None:
+        db.add(DefenseVote(game_id=game.id, round_id=rnd.id, voter_gp_id=voter_gp.id,
+                           target_gp_id=target_gp_id if target else None))
+    else:
+        existing.target_gp_id = target_gp_id if target else None
+    db.commit()
+    payload = {"voted": target is not None, "target_user_id": target.user_id if target else None}
+    return [_msg([voter_gp.user_id], "game.defense_vote_registered", payload)]
+
+
+# ----------------------------------------------- defense / will / challenge --
+def open_defense_nomination(db: Session, game: Game, broadcasts: list[dict]) -> None:
+    """پایان صحبت روز → رأی‌گیری اینکه چه کسی به سکوی دفاعیه برود."""
+    room = db.get(Room, game.room_id)
+    game.phase = "defense_nomination"
+    game.phase_ends_at = utcnow() + timedelta(seconds=room.vote_duration)
+    _event(db, game, "defense_nomination_started", {"round": game.round_number})
+    _broadcast_phase(db, game, broadcasts,
+                     narrator_text="پایان صحبت‌های روز؛ رأی‌گیری دفاعیه آغاز شد. نامزد دفاع باید بیش از نصفِ حاضرین رأی بیاورد.")
+    broadcasts.append(_msg(_room_user_ids(db, room.id), "game.defense_nomination",
+                           {"game_id": game.id, "round": game.round_number,
+                            "ends_at": game.phase_ends_at, "seconds": remaining_seconds(game)}))
+
+
+def resolve_defense_nomination(db: Session, game: Game, broadcasts: list[dict]) -> None:
+    room = db.get(Room, game.room_id)
+    rnd = db.query(GameRound).filter(GameRound.game_id == game.id,
+                                     GameRound.round_number == game.round_number).first()
+    votes = db.query(DefenseVote).filter(DefenseVote.round_id == rnd.id).all()
+    alive_gps = db.query(GamePlayer).filter(GamePlayer.game_id == game.id, GamePlayer.is_alive.is_(True),
+                                            GamePlayer.is_spectator.is_(False)).all()
+    tally: dict[int, int] = {}
+    for v in votes:
+        if v.target_gp_id is not None:
+            tally[v.target_gp_id] = tally.get(v.target_gp_id, 0) + 1
+    threshold = (len(alive_gps) + 1) // 2  # نصف تعداد حاضرین
+    winners = [gp_id for gp_id, c in tally.items() if c >= threshold]
+    winners.sort(key=lambda g: tally[g], reverse=True)
+    winners = winners[:2]  # حداکثر دو نامزد دفاعیه
+
+    if not winners:
+        _system_chat(db, room.id, game.id, "هیچ‌کس به دفاعیه نرسید؛ مستقیم به رأی‌گیری حذف می‌رویم.")
+        open_voting(db, game, broadcasts)
+        return
+
+    names = []
+    for gp_id in winners:
+        gp = db.get(GamePlayer, gp_id)
+        gp.on_defense = True
+        names.append(_username(db, gp.user_id))
+    game.phase = "defense"
+    game.phase_ends_at = utcnow() + timedelta(seconds=room.vote_duration)
+    _event(db, game, "defense_started", {"defender_user_ids": [db.get(GamePlayer, w).user_id for w in winners]})
+    _broadcast_phase(db, game, broadcasts,
+                     narrator_text=f"نوبت دفاعیه: {' و '.join(names)} به سکوی دفاع آمدند؛ دفاع خود را اعلام کنند.")
+    broadcasts.append(_msg(_room_user_ids(db, room.id), "game.defense_started",
+                           {"game_id": game.id,
+                            "defender_user_ids": [db.get(GamePlayer, w).user_id for w in winners]}))
+
+
+def save_will(db: Session, game: Game, gp: GamePlayer, text: str) -> list[dict]:
+    """وصیت بازیکن حذف‌شده در فاز will (یک بار)."""
+    if game.phase != "will" or game.status != "running":
+        raise ValueError("اکنون زمان وصیت نیست.")
+    if gp.is_alive:
+        raise ValueError("فقط بازیکن حذف‌شده وصیت می‌کند.")
+    if gp.will_text:
+        raise ValueError("وصیت شما قبلاً ثبت شده است.")
+    gp.will_text = text.strip()[:500]
+    _event(db, game, "will_recorded", {"user_id": gp.user_id})
+    _system_chat(db, game.room_id, game.id, f"وصیت {_username(db, gp.user_id)}: {gp.will_text}")
+    return [_msg(_room_user_ids(db, game.room_id), "game.will_recorded",
+                 {"user_id": gp.user_id, "will": gp.will_text})]
+
+
+def give_challenge(db: Session, game: Game, giver_gp: GamePlayer, target_gp_id: int) -> list[dict]:
+    room = db.get(Room, game.room_id)
+    if not room.challenge_open:
+        raise ValueError("چالش در این اتاق بسته است.")
+    if game.phase not in ("day", "defense_nomination", "defense"):
+        raise ValueError("چالش فقط در مراحل روز قابل ثبت است.")
+    if not giver_gp.is_alive:
+        raise ValueError("بازیکن حذف‌شده چالش نمی‌دهد.")
+    if db.query(Challenge).filter(Challenge.game_id == game.id,
+                                  Challenge.giver_gp_id == giver_gp.id).first():
+        raise ValueError("هر بازیکن در طول بازی فقط یک بار چالش می‌دهد.")
+    target = db.get(GamePlayer, target_gp_id)
+    if target is None or target.game_id != game.id or not target.is_alive or target.is_spectator:
+        raise ValueError("هدف چالش نامعتبر است.")
+    if target.id == giver_gp.id:
+        raise ValueError("چالش به خودتان بی‌معناست.")
+    rnd = db.query(GameRound).filter(GameRound.game_id == game.id,
+                                     GameRound.round_number == game.round_number).first()
+    ch = Challenge(game_id=game.id, round_id=rnd.id if rnd else None,
+                   giver_gp_id=giver_gp.id, taker_gp_id=target.id, status="pending")
+    db.add(ch)
+    db.commit()
+    _event(db, game, "challenge_given", {"giver_user_id": giver_gp.user_id, "target_user_id": target.user_id})
+    _system_chat(db, game.room_id, game.id,
+                 f"چالش: {_username(db, giver_gp.user_id)} از {_username(db, target.user_id)} چالش گرفت!")
+    return [
+        _msg(_room_user_ids(db, game.room_id), "game.challenge_given",
+             {"challenge_id": ch.id, "giver_user_id": giver_gp.user_id, "target_user_id": target.user_id}),
+    ]
+
+
+def answer_challenge(db: Session, game: Game, taker_gp: GamePlayer, challenge_id: int, accept: bool) -> list[dict]:
+    ch = db.get(Challenge, challenge_id)
+    if ch is None or ch.game_id != game.id:
+        raise ValueError("چالش پیدا نشد.")
+    if ch.taker_gp_id != taker_gp.id:
+        raise ValueError("این چالش برای شما نیست.")
+    if ch.status != "pending":
+        raise ValueError("این چالش قبلاً پاسخ داده شده است.")
+    if accept:
+        dup = db.query(Challenge).filter(Challenge.game_id == game.id,
+                                         Challenge.taker_gp_id == taker_gp.id,
+                                         Challenge.status == "taken").first()
+        if dup:
+            raise ValueError("هر بازیکن در طول بازی فقط یک بار چالش می‌گیرد.")
+        ch.status = "taken"
+        giver = db.get(GamePlayer, ch.giver_gp_id)
+        _system_chat(db, game.room_id, game.id,
+                     f"{_username(db, taker_gp.user_id)} چالش {_username(db, giver.user_id)} را پذیرفت!")
+    else:
+        ch.status = "declined"
+    db.commit()
+    _event(db, game, "challenge_answered", {"challenge_id": ch.id, "accepted": accept})
+    return [_msg(_room_user_ids(db, game.room_id), "game.challenge_updated",
+                 {"challenge_id": ch.id, "status": ch.status})]
+
+
+# ------------------------------------------------------- moderator actions --
+def moderation_eliminate(db: Session, game: Game, target_gp: GamePlayer, kicked: bool) -> list[dict]:
+    """حذف/کیک فوری توسط ناظر — همراه با زنجیره محقق."""
+    deaths: list[GamePlayer] = []
+    if target_gp.is_alive:
+        target_gp.is_alive = False
+        target_gp.kicked = kicked
+        deaths.append(target_gp)
+        _investigator_chain(db, game, target_gp, deaths)
+    kind = "kick_now" if kicked else "kill_now"
+    _event(db, game, "moderation_kill", {"user_id": target_gp.user_id, "kind": kind})
+    _system_chat(db, game.room_id, game.id,
+                 ("ناظر، " + _username(db, target_gp.user_id)) + (" را از اتاق اخراج کرد." if kicked else " را از بازی حذف کرد."))
+    return [_msg(_room_user_ids(db, game.room_id), "game.moderation",
+                 {"user_id": target_gp.user_id, "kind": kind})]
+
+
 # ------------------------------------------------------------ dispatcher --
 def advance(db: Session, game: Game) -> list[dict]:
     """Move the game to its next phase according to the current phase."""
@@ -625,9 +983,15 @@ def advance(db: Session, game: Game) -> list[dict]:
     elif game.phase == "night":
         resolve_night(db, game, broadcasts)
     elif game.phase == "day":
+        open_defense_nomination(db, game, broadcasts)
+    elif game.phase == "defense_nomination":
+        resolve_defense_nomination(db, game, broadcasts)
+    elif game.phase == "defense":
         open_voting(db, game, broadcasts)
     elif game.phase == "voting":
         resolve_voting(db, game, broadcasts)
+    elif game.phase == "will":
+        begin_round(db, game, broadcasts)
     db.commit()
     return broadcasts
 

@@ -93,6 +93,7 @@ class JoinByCodeRequest(BaseModel):
 
 class RoomMessageIn(BaseModel):
     channel: str = "public"  # public | private | spectator
+    kind: str = "text"  # text | sticker
     content: str = Field(min_length=1, max_length=1000)
     target_user_id: int | None = None
 
@@ -152,3 +153,50 @@ class AdminUserUpdate(BaseModel):
 class ReportResolve(BaseModel):
     status: str  # resolved | rejected
     resolution_note: str | None = None
+
+
+# ------------------------------------------- moderator / seats / challenges --
+class ModeratorRequest(BaseModel):
+    user_id: int | None = None
+
+
+class RoomTogglesRequest(BaseModel):
+    is_locked: bool | None = None
+    chat_open: bool | None = None
+    stickers_open: bool | None = None
+    challenge_open: bool | None = None
+    prize_text: str | None = None
+
+
+class SeatRequest(BaseModel):
+    seat_number: int
+
+
+class ReactRequest(BaseModel):
+    kind: str  # like | dislike | hand | hand_down
+    target_user_id: int | None = None
+
+
+class WillRequest(BaseModel):
+    text: str
+
+
+class ChallengeRequest(BaseModel):
+    target_gp_id: int
+
+
+class ChallengeAnswerRequest(BaseModel):
+    accept: bool
+
+
+class ModActionRequest(BaseModel):
+    # kill_now | kill_night | kick_now | kick_night | take_vote | return_vote |
+    # mute | unmute | silence | release
+    action: str
+    target_gp_id: int
+
+
+class ModDurationsRequest(BaseModel):
+    night_duration: int | None = None
+    day_duration: int | None = None
+    vote_duration: int | None = None

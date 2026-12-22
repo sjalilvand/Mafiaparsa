@@ -19,7 +19,9 @@ from app.models import (
     User,
     utcnow,
 )
-from app.schemas import JoinByCodeRequest, JoinRoomRequest, RoomCreateRequest
+from app.schemas import (JoinByCodeRequest, JoinRoomRequest, ModeratorRequest,
+                         ReactRequest, RoomCreateRequest, RoomTogglesRequest, SeatRequest)
+from app.ws import manager
 
 router = APIRouter(prefix="/api/rooms", tags=["rooms"])
 
@@ -58,6 +60,32 @@ def _member_count(db: Session, room_id: int) -> int:
     )
 
 
+def _moderator_user_id(db: Session, room_id: int) -> int | None:
+    m = db.query(RoomMember).filter(RoomMember.room_id == room_id, RoomMember.is_moderator.is_(True)).first()
+    return m.user_id if m else None
+
+
+def _members_preview(db: Session, room_id: int) -> list[dict]:
+    rows = (
+        db.query(RoomMember)
+        .filter(RoomMember.room_id == room_id)
+        .order_by(RoomMember.seat_number.nulls_last() if hasattr(RoomMember.seat_number, "nulls_last") else RoomMember.seat_number)
+        .all()
+    )
+    out = []
+    for m in rows:
+        u = db.get(User, m.user_id)
+        out.append({
+            "user_id": m.user_id,
+            "username": (u.username if u else None),
+            "seat": m.seat_number,
+            "is_moderator": m.is_moderator,
+            "is_spectator": m.is_spectator,
+            "is_ready": m.is_ready,
+        })
+    return out
+
+
 def room_out(db: Session, room: Room) -> dict:
     host = db.get(User, room.host_id)
     scenario = db.get(Scenario, room.scenario_id) if room.scenario_id else None
@@ -85,6 +113,14 @@ def room_out(db: Session, room: Room) -> dict:
         "status": room.status,
         "current_game_id": room.current_game_id,
         "player_count": _member_count(db, room.id),
+        # ناظر، کلیدهای باز/بستن، جایزه و پیش‌نمایش صندلی‌ها برای لابی
+        "is_locked": room.is_locked,
+        "chat_open": room.chat_open,
+        "stickers_open": room.stickers_open,
+        "challenge_open": room.challenge_open,
+        "prize_text": room.prize_text,
+        "moderator_user_id": _moderator_user_id(db, room.id),
+        "members_preview": _members_preview(db, room.id),
     }
 
 
@@ -97,6 +133,8 @@ def _get_member(db: Session, room_id: int, user_id: int) -> RoomMember | None:
 def list_rooms(db: Session = Depends(get_db)):
     """Public lobby: every non-closed room with live occupancy."""
     rooms = db.query(Room).filter(Room.status != "closed").order_by(Room.created_at.desc()).limit(60).all()
+    # اتاق‌های پرمسافر بالاتر دیده می‌شوند (انتظار کارفرما)
+    rooms.sort(key=lambda r: (-_member_count(db, r.id), r.id))
     return [room_out(db, r) for r in rooms]
 
 
@@ -132,7 +170,7 @@ def create_room(
     db.add(room)
     db.commit()
     db.refresh(room)
-    db.add(RoomMember(room_id=room.id, user_id=user.id, connected=False))
+    db.add(RoomMember(room_id=room.id, user_id=user.id, seat_number=1, connected=False))
     db.add(
         ChatMessage(
             room_id=room.id,
@@ -206,6 +244,8 @@ def _join_room(db: Session, room: Room, user: User, password: str | None) -> dic
     if room.status == "closed":
         raise HTTPException(status_code=409, detail="این اتاق بسته شده است.")
     member = _get_member(db, room.id, user.id)
+    if member is None and room.is_locked and room.host_id != user.id and not user.is_admin:
+        raise HTTPException(status_code=403, detail="اتاق توسط میزبان بسته شده است.")
     if member is not None:
         # Always include room_id: the lobby navigates to /room/{room_id} with
         # this response, a missing id produced /api/rooms/undefined (422).
@@ -236,7 +276,9 @@ def _join_room(db: Session, room: Room, user: User, password: str | None) -> dic
         else:
             raise HTTPException(status_code=409, detail="ظرفیت اتاق تکمیل است.")
 
-    db.add(RoomMember(room_id=room.id, user_id=user.id, is_spectator=is_spectator))
+    used = {m.seat_number for m in db.query(RoomMember).filter(RoomMember.room_id == room.id).all() if m.seat_number}
+    seat = next((s for s in range(1, room.max_players + 1) if s not in used), None)
+    db.add(RoomMember(room_id=room.id, user_id=user.id, seat_number=seat, is_spectator=is_spectator))
     db.add(
         ChatMessage(
             room_id=room.id,
@@ -343,4 +385,147 @@ async def voice_mute_all(room_id: int, user: User = Depends(get_current_user), d
     from app.realtime import _broadcast_voice
 
     await _broadcast_voice(room_id, "voice.force_mute", {"by": user.id})
+    return {"ok": True}
+
+
+# --------------------------------------- moderator / toggles / seats / react --
+def _room_operator(db: Session, room: Room, user: User) -> bool:
+    if user.is_admin or room.host_id == user.id:
+        return True
+    m = _get_member(db, room.id, user.id)
+    return bool(m and m.is_moderator)
+
+
+@router.post("/{room_id}/moderator")
+async def set_moderator(
+    room_id: int,
+    body: ModeratorRequest,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """میزبان یک عضو را به ناظر منصوب (یا عزل) می‌کند؛ ناظر می‌تواند بازی را شروع و مدیریت کند."""
+    room = db.get(Room, room_id)
+    if room is None:
+        raise HTTPException(status_code=404, detail="اتاق پیدا نشد.")
+    if room.host_id != user.id and not user.is_admin:
+        raise HTTPException(status_code=403, detail="فقط میزبان می‌تواند ناظر تعیین کند.")
+    db.query(RoomMember).filter(RoomMember.room_id == room_id).update({"is_moderator": False})
+    if body.user_id is not None:
+        m = _get_member(db, room_id, body.user_id)
+        if m is None:
+            raise HTTPException(status_code=404, detail="این کاربر عضو اتاق نیست.")
+        m.is_moderator = True
+    db.commit()
+    await manager.broadcast_room(room_id, "room.moderator_set",
+                                 {"room_id": room_id, "moderator_user_id": _moderator_user_id(db, room_id)})
+    return {"ok": True, "moderator_user_id": _moderator_user_id(db, room_id)}
+
+
+@router.post("/{room_id}/toggles")
+async def set_toggles(
+    room_id: int,
+    body: RoomTogglesRequest,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """باز/بستن اتاق، پیام‌ها، استیکرها، چالش + جایزه بازی — میزبان یا ناظر."""
+    room = db.get(Room, room_id)
+    if room is None:
+        raise HTTPException(status_code=404, detail="اتاق پیدا نشد.")
+    if not _room_operator(db, room, user):
+        raise HTTPException(status_code=403, detail="فقط میزبان یا ناظر مجاز است.")
+    if body.is_locked is not None:
+        room.is_locked = body.is_locked
+    if body.chat_open is not None:
+        room.chat_open = body.chat_open
+    if body.stickers_open is not None:
+        room.stickers_open = body.stickers_open
+    if body.challenge_open is not None:
+        room.challenge_open = body.challenge_open
+    if body.prize_text is not None:
+        room.prize_text = body.prize_text.strip()[:200] or None
+    db.commit()
+    payload = {"room_id": room_id, "is_locked": room.is_locked, "chat_open": room.chat_open,
+               "stickers_open": room.stickers_open, "challenge_open": room.challenge_open,
+               "prize_text": room.prize_text}
+    await manager.broadcast_room(room_id, "room.toggles", payload)
+    return {"ok": True, **payload}
+
+
+@router.post("/{room_id}/seat")
+async def choose_seat(
+    room_id: int,
+    body: SeatRequest,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """تغییر صندلی: صندلی خالی را می‌گیرد یا با occupant جابه‌جا می‌شود."""
+    room = db.get(Room, room_id)
+    if room is None:
+        raise HTTPException(status_code=404, detail="اتاق پیدا نشد.")
+    m = _get_member(db, room_id, user.id)
+    if m is None:
+        raise HTTPException(status_code=403, detail="شما عضو اتاق نیستید.")
+    if not 1 <= body.seat_number <= room.max_players:
+        raise HTTPException(status_code=400, detail="شماره صندلی نامعتبر است.")
+    other = (
+        db.query(RoomMember)
+        .filter(RoomMember.room_id == room_id, RoomMember.seat_number == body.seat_number)
+        .first()
+    )
+    old = m.seat_number
+    if other is not None and other.id != m.id:
+        other.seat_number = old
+    m.seat_number = body.seat_number
+    db.commit()
+    await manager.broadcast_room(room_id, "room.seats",
+                                 {"room_id": room_id, "members": _members_preview(db, room_id)})
+    return {"ok": True}
+
+
+@router.post("/{room_id}/shuffle-seats")
+async def shuffle_seats(
+    room_id: int,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """تغییر صندلی تصادفی — میزبان یا ناظر."""
+    room = db.get(Room, room_id)
+    if room is None:
+        raise HTTPException(status_code=404, detail="اتاق پیدا نشد.")
+    if not _room_operator(db, room, user):
+        raise HTTPException(status_code=403, detail="فقط میزبان یا ناظر مجاز است.")
+    members = (
+        db.query(RoomMember)
+        .filter(RoomMember.room_id == room_id, RoomMember.is_spectator.is_(False))
+        .all()
+    )
+    seats = list(range(1, len(members) + 1))
+    random.shuffle(seats)
+    for m, s in zip(members, seats):
+        m.seat_number = s
+    db.commit()
+    await manager.broadcast_room(room_id, "room.seats",
+                                 {"room_id": room_id, "members": _members_preview(db, room_id)})
+    return {"ok": True}
+
+
+@router.post("/{room_id}/react")
+async def react(
+    room_id: int,
+    body: ReactRequest,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """لایک/دیسلایک و بالا بردن دست — رویداد بلادرنگ، بدون ذخیره در دیتابیس."""
+    room = db.get(Room, room_id)
+    if room is None:
+        raise HTTPException(status_code=404, detail="اتاق پیدا نشد.")
+    if _get_member(db, room_id, user.id) is None:
+        raise HTTPException(status_code=403, detail="شما عضو اتاق نیستید.")
+    if body.kind not in ("like", "dislike", "hand", "hand_down"):
+        raise HTTPException(status_code=400, detail="نوع واکنش نامعتبر است.")
+    await manager.broadcast_room(room_id, "room.reaction",
+                                 {"room_id": room_id, "kind": body.kind,
+                                  "from_user_id": user.id, "target_user_id": body.target_user_id})
     return {"ok": True}

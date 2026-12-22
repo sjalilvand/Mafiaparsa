@@ -120,8 +120,21 @@ export default function Lobby() {
               <span>میزبان: {r.host_username ?? '—'}</span>
               {r.scenario_name && <span className="chip">{r.scenario_name}</span>}
               {r.is_private && <span className="chip">🔒 خصوصی</span>}
+              {r.is_locked && <span className="chip danger">بسته برای ورود</span>}
+              {r.prize_text && <span className="chip">🎁 {r.prize_text}</span>}
+              {r.moderator_user_id && <span className="chip primary">ناظر فعال</span>}
               <span className="chip">{r.narrator_type === 'auto' ? 'گرداننده خودکار' : 'گرداننده انسانی'}</span>
             </div>
+            {r.members_preview && r.members_preview.length > 0 && (
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, margin: '8px 0' }}>
+                {r.members_preview.filter((m) => !m.is_spectator).slice(0, 8).map((m) => (
+                  <span key={m.user_id} className="chip">
+                    {m.seat ? `${m.seat}. ` : ''}{m.username ?? `کاربر ${m.user_id}`}{m.is_ready ? ' ✓' : ''}
+                  </span>
+                ))}
+                {r.player_count > 8 && <span className="chip">+{r.player_count - 8}</span>}
+              </div>
+            )}
             <div className="room-foot">
               <span className="chip">{r.player_count}/{r.max_players} بازیکن</span>
               <button

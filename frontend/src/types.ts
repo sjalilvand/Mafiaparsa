@@ -60,6 +60,13 @@ export interface RoomSummary {
   scenario_name: string | null
   scenario_min_players?: number | null
   scenario_max_players?: number | null
+  members_preview?: { user_id: number; username?: string; seat?: number | null; is_moderator?: boolean; is_spectator?: boolean; is_ready?: boolean }[]
+  is_locked?: boolean
+  chat_open?: boolean
+  stickers_open?: boolean
+  challenge_open?: boolean
+  prize_text?: string | null
+  moderator_user_id?: number | null
   narrator_type: 'auto' | 'human'
   status: 'open' | 'in_game' | 'closed'
   current_game_id: number | null
@@ -96,6 +103,11 @@ export interface GameStatePlayer {
   username: string
   role?: { code: string; title: string; group: string }
   won?: boolean
+  on_defense?: boolean
+  can_vote?: boolean
+  chat_muted?: boolean
+  silenced?: boolean
+  bullets?: number | null
 }
 
 export interface GameState {
@@ -112,12 +124,21 @@ export interface GameState {
   is_host: boolean
   players: GameStatePlayer[]
   events: { id: number; type: string; payload: Record<string, unknown> }[]
-  vote_info: { voted_user_ids: number[] } | null
+  vote_info: { voted_user_ids: number[]; defense_voted_user_ids?: number[] } | null
   my_role: (RoleInfo & { code: string }) | null
   my_gp_id: number | null
   can_act: boolean
   my_action: { action_type: string } | null
   voice: Record<string, { mic_on: boolean; speaking: boolean }>
+  // ناظر/نوزدهم‌های جدید
+  is_moderator?: boolean
+  sees_roles?: boolean
+  moderator_user_id?: number | null
+  defenders?: number[]
+  my_will?: string | null
+  my_pending_challenge?: { challenge_id: number; giver_user_id: number } | null
+  prize_text?: string | null
+  toggles?: { is_locked: boolean; chat_open: boolean; stickers_open: boolean; challenge_open: boolean }
 }
 
 export interface ChatMessage {
@@ -129,6 +150,7 @@ export interface ChatMessage {
   target_user_id: number | null
   content: string
   created_at: string
+  kind?: string
 }
 
 export interface LeaderboardRow {

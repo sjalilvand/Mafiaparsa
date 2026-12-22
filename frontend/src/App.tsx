@@ -21,6 +21,8 @@ import Leaderboard from './pages/Leaderboard'
 import Friends from './pages/Friends'
 import Settings from './pages/Settings'
 import ScenarioGuide from './pages/ScenarioGuide'
+import WatchPage from "./pages/WatchPage"
+import HistoryPage from "./pages/HistoryPage"
 import Admin from './pages/Admin'
 
 function TopBar() {
@@ -93,8 +95,8 @@ function PlayGateRoute() {
   return (
     <PreLobbyGate
       onEnterLobby={() => navigate('/lobby')}
-      onOpenHistory={() => navigate('/profile')}
-      onSpectate={() => navigate('/lobby?spectate=1')}
+      onOpenHistory={() => navigate('/history')}
+      onSpectate={() => navigate('/watch')}
     />
   )
 }
@@ -242,6 +244,8 @@ export default function App() {
           <Route path="/admin" element={<RequireAuth><Admin /></RequireAuth>} />
           <Route path="*" element={<Navigate to="/" replace />} />
           <Route path="/scenarios" element={<RequireAuth><ScenariosPage /></RequireAuth>} />
+          <Route path="/watch" element={<RequireAuth><WatchPage /></RequireAuth>} />
+          <Route path="/history" element={<RequireAuth><HistoryPage /></RequireAuth>} />
         </Routes>
       </main>
     </div>

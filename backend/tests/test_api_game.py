@@ -95,7 +95,8 @@ def test_full_game_flow(client):
     assert r.status_code == 200, r.text
     # Public chat is blocked during the night; verified next round.
 
-    _advance(client, host, game_id)  # day -> voting
+    _advance(client, host, game_id)  # day -> defense nomination
+    _advance(client, host, game_id)  # nobody reached defense -> voting
     st = _state(client, host, game_id)
     assert st["phase"] == "voting"
 
@@ -107,7 +108,10 @@ def test_full_game_flow(client):
                             json={"target_gp_id": godfather_gp}, headers=u["headers"])
             assert r.status_code == 200, r.text
 
-    _advance(client, host, game_id)  # resolve votes -> round 2 night
+    _advance(client, host, game_id)  # resolve votes -> will (وصیت)
+    st = _state(client, host, game_id)
+    assert st["phase"] == "will"
+    _advance(client, host, game_id)  # will -> round 2 night
     st = _state(client, host, game_id)
     assert st["round"] == 2 and st["phase"] == "night"
     assert _gp(st, godfather["id"])["alive"] is False
@@ -128,7 +132,8 @@ def test_full_game_flow(client):
     st = _state(client, host, game_id)
     assert _gp(st, doctor["id"])["alive"] is True
 
-    _advance(client, host, game_id)  # day -> voting
+    _advance(client, host, game_id)  # day -> defense nomination
+    _advance(client, host, game_id)  # nobody reached defense -> voting
     st = _state(client, host, game_id)
     for u in users:
         if _gp(_state(client, u, game_id), u["id"])["alive"]:
@@ -193,6 +198,7 @@ def test_custom_scenario_via_admin_and_joker_win(client):
 
     _advance(client, host, game_id)  # -> night
     _advance(client, host, game_id)  # -> day
+    _advance(client, host, game_id)  # -> defense nomination
     _advance(client, host, game_id)  # -> voting
     st = _state(client, host, game_id)
     for u in users:

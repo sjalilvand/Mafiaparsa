@@ -20,7 +20,10 @@ const PHASE_LABEL: Record<string, { title: string; cls: string }> = {
   introduction: { title: '🌙 شب معارفه', cls: 'night' },
   night: { title: '🌙 شب', cls: 'night' },
   day: { title: '☀️ روز — گفت‌وگو و دفاع', cls: 'day' },
+  defense_nomination: { title: '🗳️ رأی‌گیری دفاعیه', cls: 'voting' },
+  defense: { title: '🛡️ دفاعیه متهم', cls: 'day' },
   voting: { title: '🗳️ رأی‌گیری', cls: 'voting' },
+  will: { title: '📜 وصیت', cls: 'day' },
   paused: { title: '⏸️ توقف موقت', cls: '' },
   finished: { title: '🏁 پایان بازی', cls: 'day' },
   cancelled: { title: 'بازی لغو شد', cls: '' },
@@ -31,6 +34,12 @@ const ACTION_LABEL: Record<string, string> = {
   heal: 'نجات شبانه',
   interrogate: 'استعلام',
   silence: 'سکوت کردن',
+  protect: 'محافظت شبانه',
+  shoot: 'شلیک تفنگدار',
+  investigate: 'نشان‌گذاری محقق',
+  info: 'استعلام بازپرس',
+  falsify: 'کلک شیاد',
+  hostage: 'گروگان‌گیری',
 }
 
 function faNum(n: number): string {
@@ -50,6 +59,11 @@ export default function GamePage() {
   const [narratorText, setNarratorText] = useState('')
   const [roleModal, setRoleModal] = useState(false)
   const lastFinished = useRef(false)
+  // چالش / وصیت / پنل ناظر
+  const [willText, setWillText] = useState('')
+  const [showGear, setShowGear] = useState(false)
+  const [rolesView, setRolesView] = useState<Record<string, unknown>[] | null>(null)
+  const [durations, setDurations] = useState({ night_duration: 300, day_duration: 300, vote_duration: 120 })
 
   const voice = useVoice(state?.room_id ?? null, user?.id ?? null)
 
@@ -111,6 +125,11 @@ export default function GamePage() {
       speak('شب معارفه: مافیاها یکدیگر را می‌شناسند.')
     } else if (event === 'narrator.say' && typeof data.text === 'string') {
       speak(data.text)
+    } else if (event === 'game.will_open' || event === 'game.challenge_given' || event === 'game.challenge_updated' || event === 'game.moderation' || event === 'game.defense_nomination' || event === 'game.defense_started' || event === 'game.will_recorded') {
+      if (event === 'game.will_open') speak('بازیکن حذف‌شده فرصت وصیت دارد.')
+      if (event === 'game.defense_nomination') speak('رأی‌گیری دفاعیه آغاز شد.')
+      if (event === 'game.defense_started') speak('نوبت دفاعیه متهم است.')
+      load()
     } else if (event === 'game.finished') {
       voice.leave()
       navigate(`/game/${gid}/result`)
@@ -158,6 +177,105 @@ export default function GamePage() {
     setError('')
     try {
       await apiVoid(`/api/games/${gid}/${action}`, { method: 'POST' })
+      load()
+    } catch (e) {
+      setError((e as Error).message)
+    }
+  }
+
+  // ---------------- چالش (دو دست کوچک) / وصیت / پنل ناظر ----------------
+  const giveChallenge = async (targetGpId: number | null) => {
+    if (targetGpId === null) {
+      setError('برای دادن چالش ابتدا یک بازیکن را انتخاب کنید.')
+      return
+    }
+    setError('')
+    try {
+      await apiVoid(`/api/games/${gid}/challenges`, {
+        method: 'POST',
+        body: JSON.stringify({ target_gp_id: targetGpId }),
+      })
+      setSelectedGp(null)
+      load()
+    } catch (e) {
+      setError((e as Error).message)
+    }
+  }
+
+  const answerChallenge = async (challengeId: number, accept: boolean) => {
+    setError('')
+    try {
+      await apiVoid(`/api/games/${gid}/challenges/${challengeId}/answer`, {
+        method: 'POST',
+        body: JSON.stringify({ accept }),
+      })
+      load()
+    } catch (e) {
+      setError((e as Error).message)
+    }
+  }
+
+  const submitWill = async () => {
+    setError('')
+    try {
+      await apiVoid(`/api/games/${gid}/will`, { method: 'POST', body: JSON.stringify({ text: willText }) })
+      setWillText('')
+      load()
+    } catch (e) {
+      setError((e as Error).message)
+    }
+  }
+
+  const modAction = async (action: string, targetGpId: number) => {
+    setError('')
+    try {
+      await apiVoid(`/api/games/${gid}/mod/action`, {
+        method: 'POST',
+        body: JSON.stringify({ action, target_gp_id: targetGpId }),
+      })
+      load()
+    } catch (e) {
+      setError((e as Error).message)
+    }
+  }
+
+  const saveDurations = async () => {
+    setError('')
+    try {
+      await apiVoid(`/api/games/${gid}/mod/durations`, { method: 'POST', body: JSON.stringify(durations) })
+      load()
+    } catch (e) {
+      setError((e as Error).message)
+    }
+  }
+
+  const roomToggle = async (payload: Record<string, unknown>) => {
+    setError('')
+    try {
+      await apiVoid(`/api/rooms/${state?.room_id}/toggles`, { method: 'POST', body: JSON.stringify(payload) })
+      load()
+    } catch (e) {
+      setError((e as Error).message)
+    }
+  }
+
+  const openRolesView = async () => {
+    setError('')
+    try {
+      const rows = await api<Record<string, unknown>[]>(`/api/games/${gid}/roles-view`)
+      setRolesView(rows)
+    } catch (e) {
+      setError((e as Error).message)
+    }
+  }
+
+  const submitDefenseVote = async (targetGpId: number | null) => {
+    setError('')
+    try {
+      await apiVoid(`/api/games/${gid}/defense-votes`, {
+        method: 'POST',
+        body: JSON.stringify({ target_gp_id: targetGpId }),
+      })
       load()
     } catch (e) {
       setError((e as Error).message)
@@ -275,10 +393,152 @@ export default function GamePage() {
               </div>
             )}
 
-            {state.is_host && ['running', 'paused'].includes(state.status) && (
+            {state.phase === 'defense_nomination' && me?.alive && me?.can_vote !== false && (
+              <div className="row" style={{ marginTop: 12 }}>
+                <button className="btn primary" disabled={selectedGp === null} onClick={() => void submitDefenseVote(selectedGp)}>
+                  این بازیکن به دفاعیه برود
+                </button>
+                <button className="btn" onClick={() => void submitDefenseVote(null)}>ممتنع</button>
+              </div>
+            )}
+
+            {/* چالش: هر بازیکن یک بار می‌دهد و یک بار می‌پذیرد — دو دست کوچک */}
+            {['day', 'defense_nomination', 'defense'].includes(state.phase) && me?.alive && (
+              <div className="row" style={{ marginTop: 12, alignItems: 'center' }}>
+                <span className="chip primary">🤝 چالش</span>
+                <button
+                  className="btn small"
+                  title="دادن چالش به بازیکن انتخاب‌شده"
+                  disabled={!state.toggles?.challenge_open}
+                  onClick={() => void giveChallenge(selectedGp)}
+                >
+                  ✋ دادن چالش
+                </button>
+                {state.my_pending_challenge ? (
+                  <>
+                    <span className="chip">چالش برای شما ثبت شد!</span>
+                    <button className="btn small success" onClick={() => void answerChallenge(state.my_pending_challenge!.challenge_id, true)}>
+                      پذیرفتن
+                    </button>
+                    <button className="btn small danger" onClick={() => void answerChallenge(state.my_pending_challenge!.challenge_id, false)}>
+                      رد کردن
+                    </button>
+                  </>
+                ) : null}
+              </div>
+            )}
+
+            {/* وصیت بازیکن حذف‌شده */}
+            {state.phase === 'will' && me && !me.alive && !state.my_will && (
+              <div className="card soft" style={{ marginTop: 12 }}>
+                <b>📜 فرصت وصیت (۶۰ ثانیه):</b>
+                <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+                  <input
+                    style={{ flex: 1 }}
+                    maxLength={500}
+                    value={willText}
+                    onChange={(e) => setWillText(e.target.value)}
+                    placeholder="وصیت شما برای شهر…"
+                  />
+                  <button className="btn primary small" disabled={!willText.trim()} onClick={() => void submitWill()}>
+                    ثبت وصیت
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {state.is_moderator && <div className="divider" />}
+            {state.is_moderator && ['running', 'paused'].includes(state.status) && (
+              <div className="row">
+                <span className="chip primary">⚙️ چرخ‌دنده ناظر</span>
+                <button className="btn small" onClick={() => setShowGear((v) => !v)}>
+                  {showGear ? 'بستن پنل ناظر' : 'باز کردن پنل ناظر'}
+                </button>
+                {showGear && (
+                  <div style={{ width: '100%', display: 'flex', flexDirection: 'column', gap: 10 }}>
+                    <div className="row">
+                      {state.sees_roles && (
+                        <button className="btn small" onClick={() => void openRolesView()}>👁️ دیدن همه نقش‌ها</button>
+                      )}
+                      <button className="btn small" onClick={() => void control(state.status === 'running' ? 'pause' : 'resume')}>
+                        {state.status === 'running' ? '⏸️ توقف بازی' : '▶️ ادامه بازی'}
+                      </button>
+                      <button className="btn small" onClick={() => void control('advance')}>مرحله بعد</button>
+                      <button className="btn small danger" onClick={() => void control('cancel')}>لغو بازی</button>
+                    </div>
+                    <div className="row">
+                      <button className="btn small" onClick={() => void roomToggle({ challenge_open: !state.toggles?.challenge_open })}>
+                        {state.toggles?.challenge_open ? '🤝 بستن چالش' : '🤝 باز کردن چالش'}
+                      </button>
+                      <button className="btn small" onClick={() => void roomToggle({ chat_open: !state.toggles?.chat_open })}>
+                        {state.toggles?.chat_open ? '💬 بستن پیام‌ها' : '💬 باز کردن پیام‌ها'}
+                      </button>
+                      <button className="btn small" onClick={() => void roomToggle({ stickers_open: !state.toggles?.stickers_open })}>
+                        {state.toggles?.stickers_open ? '🙈 بستن استیکرها' : '🙈 باز کردن استیکرها'}
+                      </button>
+                    </div>
+                    {selectedGp !== null && (
+                      <div className="row">
+                        <span className="chip">اقدام روی بازیکن انتخاب‌شده:</span>
+                        <button className="btn small" onClick={() => void modAction('take_vote', selectedGp)}>خط گرفتن حق رأی</button>
+                        <button className="btn small" onClick={() => void modAction('return_vote', selectedGp)}>برگرداندن حق رأی</button>
+                        <button className="btn small" onClick={() => void modAction('mute', selectedGp)}>بستن پیام‌ها</button>
+                        <button className="btn small" onClick={() => void modAction('unmute', selectedGp)}>باز کردن پیام‌ها</button>
+                        <button className="btn small" onClick={() => void modAction('silence', selectedGp)}>دادن سکوت</button>
+                        <button className="btn small" onClick={() => void modAction('release', selectedGp)}>رفع سکوت</button>
+                        <button className="btn small danger" onClick={() => void modAction('kill_now', selectedGp)}>کشتن سریع</button>
+                        <button className="btn small danger" onClick={() => void modAction('kill_night', selectedGp)}>کشتن در شب</button>
+                        <button className="btn small danger" onClick={() => void modAction('kick_now', selectedGp)}>کیک سریع</button>
+                        <button className="btn small danger" onClick={() => void modAction('kick_night', selectedGp)}>کیک در شب</button>
+                      </div>
+                    )}
+                    <div className="row">
+                      <span className="chip">تغییر زمان‌ها (ثانیه):</span>
+                      {(['night_duration', 'day_duration', 'vote_duration'] as const).map((k) => (
+                        <input
+                          key={k}
+                          type="number"
+                          min={15}
+                          max={1800}
+                          value={durations[k]}
+                          onChange={(e) => setDurations((d) => ({ ...d, [k]: Number(e.target.value) }))}
+                          style={{ width: 90 }}
+                          title={{ night_duration: 'شب', day_duration: 'روز', vote_duration: 'رأی‌گیری' }[k]}
+                        />
+                      ))}
+                      <button className="btn small primary" onClick={() => void saveDurations()}>ذخیره زمان‌ها</button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {rolesView && (
+              <div className="modal-backdrop" onClick={() => setRolesView(null)}>
+                <div className="modal card" onClick={(e) => e.stopPropagation()} style={{ maxHeight: '70vh', overflow: 'auto' }}>
+                  <div className="page-head">
+                    <h2>نقش همه بازیکنان (نمای ناظر)</h2>
+                    <button className="btn small" onClick={() => setRolesView(null)}>بستن</button>
+                  </div>
+                  <div className="list">
+                    {rolesView.map((r) => (
+                      <div className="list-line" key={String(r.gp_id)}>
+                        <b>{String(r.seat)}. {String(r.username)}</b>
+                        <span className={`chip ${String((r.role as { group?: string })?.group) === 'mafia' ? 'danger' : ''}`}>
+                          {String((r.role as { title?: string })?.title ?? '—')}
+                        </span>
+                        <span className={`chip ${r.alive ? '' : 'danger'}`}>{r.alive ? 'زنده' : 'حذف‌شده'}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {state.is_host && !state.is_moderator && ['running', 'paused'].includes(state.status) && (
               <div className="divider" />
             )}
-            {state.is_host && ['running', 'paused'].includes(state.status) && (
+            {state.is_host && !state.is_moderator && ['running', 'paused'].includes(state.status) && (
               <div className="row">
                 <span className="chip primary">کنترل گرداننده</span>
                 {state.status === 'running' ? (

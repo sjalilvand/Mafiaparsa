@@ -101,6 +101,12 @@ class Room(Base):
     allow_late_join = Column(Boolean, default=False, nullable=False)
     min_level = Column(Integer, default=0, nullable=False)
     mic_mode = Column(String(20), default="free")  # free | turn_by_turn
+    # host/moderator switches: باز/بستن اتاق و پیام‌ها و استیکرها و چالش
+    is_locked = Column(Boolean, default=False, nullable=False)  # اتاق بسته = ورود ممنوع
+    chat_open = Column(Boolean, default=True, nullable=False)
+    stickers_open = Column(Boolean, default=True, nullable=False)
+    challenge_open = Column(Boolean, default=True, nullable=False)
+    prize_text = Column(String(200), nullable=True)  # جایزه بازی
     # open | in_game | closed
     status = Column(String(20), default="open", nullable=False)
     current_game_id = Column(Integer, nullable=True)
@@ -116,6 +122,9 @@ class RoomMember(Base):
     is_spectator = Column(Boolean, default=False, nullable=False)
     is_muted = Column(Boolean, default=False, nullable=False)
     is_ready = Column(Boolean, default=False, nullable=False)
+    # ناظرِ منصوبِ میزبان: می‌تواند بازی را شروع/متوقف کند و اقدامات مدیریتی انجام دهد
+    is_moderator = Column(Boolean, default=False, nullable=False)
+    seat_number = Column(Integer, nullable=True)  # شماره صندلی در اتاق انتظار
     connected = Column(Boolean, default=False, nullable=False)
     joined_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
 
@@ -189,7 +198,7 @@ class Game(Base):
     # running | paused | finished | cancelled
     status = Column(String(20), default="running", nullable=False)
     # waiting | ready | role_assignment | introduction | night | day |
-    # voting | paused | finished | cancelled
+    # defense_nomination | defense | voting | will | paused | finished | cancelled
     phase = Column(String(30), default="waiting", nullable=False)
     round_number = Column(Integer, default=0, nullable=False)
     phase_ends_at = Column(DateTime(timezone=True), nullable=True)
@@ -211,6 +220,16 @@ class GamePlayer(Base):
     is_spectator = Column(Boolean, default=False, nullable=False)
     connected = Column(Boolean, default=True, nullable=False)
     won = Column(Boolean, nullable=True)
+    # ---- moderator / new-mechanics state ----
+    can_vote = Column(Boolean, default=True, nullable=False)  # حق رأی گرفته/برگشته ناظر
+    chat_muted = Column(Boolean, default=False, nullable=False)  # بسته بودن پیام روز بازیکن
+    silenced = Column(Boolean, default=False, nullable=False)  # سکوت: اقدام شب باطل می‌شود
+    on_defense = Column(Boolean, default=False, nullable=False)  # روی سکوی دفاعیه
+    will_text = Column(Text, nullable=True)  # وصیت بازیکن حذف‌شده
+    shield_used = Column(Boolean, default=False, nullable=False)  # سپر یک‌باره ناکاور
+    marked = Column(Boolean, default=False, nullable=False)  # نشان محقق: با حذف محقق حذف می‌شود
+    kicked = Column(Boolean, default=False, nullable=False)  # کیک‌شده توسط ناظر
+    bullets = Column(Integer, nullable=True)  # خشاب تفنگدار
 
     __table_args__ = (UniqueConstraint("game_id", "user_id", name="uq_game_player"),)
 
@@ -285,6 +304,7 @@ class ChatMessage(Base):
     channel = Column(String(20), default="public", nullable=False)
     target_user_id = Column(Integer, nullable=True)  # for private messages
     content = Column(Text, nullable=False)
+    kind = Column(String(20), default="text", nullable=False)  # text | sticker
     created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
 
 
@@ -343,3 +363,56 @@ class AuditLog(Base):
     entity_id = Column(Integer, nullable=True)
     details = Column(JSON, default=dict)
     created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+# ------------------------------------------- 12. Moderator / defense / challenge --
+class ModerationAction(Base):
+    """اقدامات ناظر روی بازیکن‌ها + حذف‌های شبانه‌ای که در شب اجرا می‌شوند."""
+
+    __tablename__ = "moderation_actions"
+
+    id = Column(Integer, primary_key=True)
+    room_id = Column(Integer, ForeignKey("rooms.id"), nullable=True, index=True)
+    game_id = Column(Integer, ForeignKey("games.id"), nullable=True, index=True)
+    moderator_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    # take_vote | return_vote | mute | unmute | silence | kill_now | kill_night |
+    # kick_now | kick_night | change_durations | pause | resume
+    action = Column(String(30), nullable=False)
+    target_gp_id = Column(Integer, nullable=True)
+    target_user_id = Column(Integer, nullable=True)
+    # pending (only for *_night) | done
+    status = Column(String(20), default="done", nullable=False)
+    details = Column(JSON, default=dict)
+    created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+class DefenseVote(Base):
+    """رأی‌گیری «چه کسی به دفاعیه برود» — جدا از رأی حذف نهایی."""
+
+    __tablename__ = "defense_votes"
+
+    id = Column(Integer, primary_key=True)
+    game_id = Column(Integer, ForeignKey("games.id"), nullable=False, index=True)
+    round_id = Column(Integer, ForeignKey("game_rounds.id"), nullable=False)
+    voter_gp_id = Column(Integer, ForeignKey("game_players.id"), nullable=False)
+    target_gp_id = Column(Integer, ForeignKey("game_players.id"), nullable=True)
+    created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+    __table_args__ = (UniqueConstraint("round_id", "voter_gp_id", name="uq_defense_vote_once"),)
+
+
+class Challenge(Base):
+    """چالش: هر بازیکن در طول بازی یک بار چالش می‌دهد و یک بار می‌پذیرد."""
+
+    __tablename__ = "challenges"
+
+    id = Column(Integer, primary_key=True)
+    game_id = Column(Integer, ForeignKey("games.id"), nullable=False, index=True)
+    round_id = Column(Integer, ForeignKey("game_rounds.id"), nullable=True)
+    giver_gp_id = Column(Integer, ForeignKey("game_players.id"), nullable=False)
+    taker_gp_id = Column(Integer, ForeignKey("game_players.id"), nullable=True)
+    # pending | taken | declined
+    status = Column(String(20), default="pending", nullable=False)
+    created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+    __table_args__ = (UniqueConstraint("game_id", "giver_gp_id", name="uq_challenge_giver_once"),)

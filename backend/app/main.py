@@ -11,6 +11,8 @@ import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 
+from sqlalchemy import text
+
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
@@ -38,9 +40,45 @@ FRONTEND_DIST = Path(__file__).resolve().parents[2] / "frontend" / "dist"
 logger = logging.getLogger("mafia.app")
 
 
+def _ensure_schema() -> None:
+    """create_all cannot add columns to existing tables. Upgrading in place
+    (Windows server / docker volume) needs the new columns added idempotently."""
+    is_pg = engine.dialect.name == "postgresql"
+    bool_true = "TRUE" if is_pg else "1"
+    bool_false = "FALSE" if is_pg else "0"
+    cols = [
+        ("rooms", "is_locked", f"BOOLEAN NOT NULL DEFAULT {bool_false}"),
+        ("rooms", "chat_open", f"BOOLEAN NOT NULL DEFAULT {bool_true}"),
+        ("rooms", "stickers_open", f"BOOLEAN NOT NULL DEFAULT {bool_true}"),
+        ("rooms", "challenge_open", f"BOOLEAN NOT NULL DEFAULT {bool_true}"),
+        ("rooms", "prize_text", "VARCHAR(200)"),
+        ("room_members", "is_moderator", f"BOOLEAN NOT NULL DEFAULT {bool_false}"),
+        ("room_members", "seat_number", "INTEGER"),
+        ("game_players", "can_vote", f"BOOLEAN NOT NULL DEFAULT {bool_true}"),
+        ("game_players", "chat_muted", f"BOOLEAN NOT NULL DEFAULT {bool_false}"),
+        ("game_players", "silenced", f"BOOLEAN NOT NULL DEFAULT {bool_false}"),
+        ("game_players", "on_defense", f"BOOLEAN NOT NULL DEFAULT {bool_false}"),
+        ("game_players", "will_text", "TEXT"),
+        ("game_players", "shield_used", f"BOOLEAN NOT NULL DEFAULT {bool_false}"),
+        ("game_players", "marked", f"BOOLEAN NOT NULL DEFAULT {bool_false}"),
+        ("game_players", "kicked", f"BOOLEAN NOT NULL DEFAULT {bool_false}"),
+        ("game_players", "bullets", "INTEGER"),
+        ("chat_messages", "kind", "VARCHAR(20) NOT NULL DEFAULT 'text'"),
+    ]
+    with engine.begin() as conn:
+        for table, column, ddl in cols:
+            if is_pg:
+                conn.execute(text(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {column} {ddl}"))
+            else:
+                existing = [r[1] for r in conn.execute(text(f"PRAGMA table_info({table})"))]
+                if column not in existing:
+                    conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}"))
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     Base.metadata.create_all(bind=engine)
+    _ensure_schema()
     db = SessionLocal()
     try:
         seed_all(db)
@@ -68,27 +106,17 @@ app.add_middleware(
 )
 
 app.include_router(auth_router)
-app.include_router(role_avatars.router)
 app.include_router(users_router)
-app.include_router(role_avatars.router)
 app.include_router(shop_router)
 app.include_router(role_avatars.router)
 app.include_router(rooms_router)
-app.include_router(role_avatars.router)
 app.include_router(scenarios_router)
-app.include_router(role_avatars.router)
 app.include_router(game_router)
-app.include_router(role_avatars.router)
 app.include_router(chat_router)
-app.include_router(role_avatars.router)
 app.include_router(reports_router)
-app.include_router(role_avatars.router)
 app.include_router(ranking_router)
-app.include_router(role_avatars.router)
 app.include_router(admin_router)
-app.include_router(role_avatars.router)
 app.include_router(realtime_router)
-app.include_router(role_avatars.router)
 
 
 @app.get("/api/health", tags=["meta"])

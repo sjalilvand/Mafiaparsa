@@ -11,6 +11,8 @@ interface RoomMember {
   username?: string
   is_ready: boolean
   is_spectator: boolean
+  is_moderator?: boolean
+  seat?: number | null
 }
 
 interface RoomDetail {
@@ -27,6 +29,13 @@ interface RoomDetail {
   scenario_max_players?: number
   moderator_mode?: string
   members: RoomMember[]
+  // کلیدهای میزبان/ناظر و جایزه (بک‌اند جدید)
+  is_locked?: boolean
+  chat_open?: boolean
+  stickers_open?: boolean
+  challenge_open?: boolean
+  prize_text?: string | null
+  moderator_user_id?: number | null
 }
 
 export default function WaitingRoom() {
@@ -66,7 +75,10 @@ export default function WaitingRoom() {
     } else if (
       event === 'room.player_joined' ||
       event === 'room.player_left' ||
-      event === 'room.ready_changed'
+      event === 'room.ready_changed' ||
+      event === 'room.toggles' ||
+      event === 'room.seats' ||
+      event === 'room.moderator_set'
     ) {
       void loadRoom()
     }
@@ -165,6 +177,79 @@ export default function WaitingRoom() {
     }
   }
 
+  // ---------------- ناظر، کلیدهای باز/بستن، صندلی‌ها، استیکر و واکنش‌ها ----------------
+  const isOperator = isHostEffective || Boolean(meMember?.is_moderator)
+
+  const setModerator = async (userId: number | null) => {
+    setBusy(true)
+    setError('')
+    try {
+      await api(`/api/rooms/${roomIdNum}/moderator`, { method: 'POST', body: JSON.stringify({ user_id: userId }) })
+      await loadRoom()
+    } catch (e) {
+      setError((e as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const setToggle = async (payload: Record<string, unknown>) => {
+    setBusy(true)
+    setError('')
+    try {
+      await api(`/api/rooms/${roomIdNum}/toggles`, { method: 'POST', body: JSON.stringify(payload) })
+      await loadRoom()
+    } catch (e) {
+      setError((e as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const shuffleSeats = async () => {
+    setBusy(true)
+    try {
+      await api(`/api/rooms/${roomIdNum}/shuffle-seats`, { method: 'POST' })
+      await loadRoom()
+    } catch (e) {
+      setError((e as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const chooseSeat = async (seat: number) => {
+    try {
+      await api(`/api/rooms/${roomIdNum}/seat`, { method: 'POST', body: JSON.stringify({ seat_number: seat }) })
+      await loadRoom()
+    } catch (e) {
+      setError((e as Error).message)
+    }
+  }
+
+  const react = async (kind: 'like' | 'dislike' | 'hand' | 'hand_down', targetUserId?: number) => {
+    try {
+      await api(`/api/rooms/${roomIdNum}/react`, {
+        method: 'POST',
+        body: JSON.stringify({ kind, target_user_id: targetUserId ?? null }),
+      })
+    } catch (e) {
+      setError((e as Error).message)
+    }
+  }
+
+  const sendSticker = async (emoji: string) => {
+    setError('')
+    try {
+      await api(`/api/rooms/${roomIdNum}/messages`, {
+        method: 'POST',
+        body: JSON.stringify({ channel: 'public', kind: 'sticker', content: emoji }),
+      })
+    } catch (e) {
+      setError((e as Error).message)
+    }
+  }
+
   return (
     <div dir="rtl" style={{ maxWidth: 1080, margin: '28px auto', padding: '0 18px 48px', color: '#f4f4f5' }}>
       {/* هدر کامل مشخصات اتاق */}
@@ -227,6 +312,127 @@ export default function WaitingRoom() {
         <strong style={{ color: '#93c5fd' }}>نحوه بازی مافیا:</strong> در فاز <b>شب</b> نقش‌های مافیا هدف را انتخاب می‌کنند و نقش‌های شهروند (پزشک، کارآگاه، بازپرس و…) اقدام خود را ثبت می‌کنند؛ در فاز <b>روز</b> گفتگو و رأی‌گیری برای خروج فرد مشکوک انجام می‌شود تا یکی از دو تیم به پیروزی برسد.
       </div>
 
+      {/* نوار تعامل: استیکر، لایک/دیسلایک و بالا بردن دست */}
+      <div
+        style={{
+          marginTop: 14,
+          padding: '12px 18px',
+          borderRadius: 16,
+          border: '1px solid rgba(255,255,255,0.14)',
+          background: 'rgba(15,14,20,0.85)',
+          display: 'flex',
+          flexWrap: 'wrap',
+          alignItems: 'center',
+          gap: 10,
+        }}
+      >
+        <span style={{ fontSize: 12, color: '#a1a1aa' }}>تعامل:</span>
+        {['👋', '🔥', '😂', '😮', '🎉'].map((s) => (
+          <button
+            key={s}
+            type="button"
+            className="btn small"
+            disabled={!room.stickers_open}
+            title={room.stickers_open ? 'ارسال استیکر' : 'استیکرها بسته است'}
+            onClick={() => void sendSticker(s)}
+          >
+            {s}
+          </button>
+        ))}
+        <select
+          style={{ background: '#18181b', color: '#f4f4f5', border: '1px solid #3f3f46', borderRadius: 8, padding: '6px 10px' }}
+          defaultValue=""
+          onChange={(e) => {
+            const uid = Number(e.target.value)
+            if (uid) {
+              void react('like', uid)
+              e.target.value = ''
+            }
+          }}
+        >
+          <option value="">👍 لایک برای…</option>
+          {players.filter((m) => m.user_id !== user?.id).map((m) => (
+            <option key={m.user_id} value={m.user_id}>{m.username ?? `کاربر ${m.user_id}`}</option>
+          ))}
+        </select>
+        <select
+          style={{ background: '#18181b', color: '#f4f4f5', border: '1px solid #3f3f46', borderRadius: 8, padding: '6px 10px' }}
+          defaultValue=""
+          onChange={(e) => {
+            const uid = Number(e.target.value)
+            if (uid) {
+              void react('dislike', uid)
+              e.target.value = ''
+            }
+          }}
+        >
+          <option value="">👎 دیسلایک برای…</option>
+          {players.filter((m) => m.user_id !== user?.id).map((m) => (
+            <option key={m.user_id} value={m.user_id}>{m.username ?? `کاربر ${m.user_id}`}</option>
+          ))}
+        </select>
+        <button type="button" className="btn small primary" onClick={() => void react('hand')}>
+          ✋ بالا بردن دست
+        </button>
+        <button type="button" className="btn small" onClick={() => void react('hand_down')}>
+          🖐 پایین آوردن دست
+        </button>
+      </div>
+
+      {/* پنل میزبان/ناظر: ناظر، باز/بستن‌ها، جایزه، صندلی‌ها */}
+      {isOperator && (
+        <div
+          style={{
+            marginTop: 14,
+            padding: '14px 18px',
+            borderRadius: 16,
+            border: '1px solid rgba(245,158,11,0.4)',
+            background: 'rgba(15,14,20,0.9)',
+            display: 'flex',
+            flexWrap: 'wrap',
+            alignItems: 'center',
+            gap: 10,
+          }}
+        >
+          <span style={{ fontSize: 12, color: '#fbbf24', fontWeight: 800 }}>پنل گرداننده:</span>
+          {isHostEffective && (
+            <select
+              style={{ background: '#18181b', color: '#f4f4f5', border: '1px solid #3f3f46', borderRadius: 8, padding: '6px 10px' }}
+              value={room.moderator_user_id ?? ''}
+              onChange={(e) => void setModerator(e.target.value ? Number(e.target.value) : null)}
+            >
+              <option value="">بدون ناظر</option>
+              {players.map((m) => (
+                <option key={m.user_id} value={m.user_id}>{m.username ?? `کاربر ${m.user_id}`}</option>
+              ))}
+            </select>
+          )}
+          <button type="button" className="btn small" onClick={() => void setToggle({ is_locked: !room.is_locked })}>
+            {room.is_locked ? '🔓 باز کردن اتاق' : '🔒 بستن اتاق'}
+          </button>
+          <button type="button" className="btn small" onClick={() => void setToggle({ chat_open: !room.chat_open })}>
+            {room.chat_open ? '💬 بستن پیام‌ها' : '💬 باز کردن پیام‌ها'}
+          </button>
+          <button type="button" className="btn small" onClick={() => void setToggle({ stickers_open: !room.stickers_open })}>
+            {room.stickers_open ? '🙈 بستن استیکرها' : '🙈 باز کردن استیکرها'}
+          </button>
+          <button type="button" className="btn small" onClick={() => void setToggle({ challenge_open: !room.challenge_open })}>
+            {room.challenge_open ? '🤝 بستن چالش' : '🤝 باز کردن چالش'}
+          </button>
+          <button type="button" className="btn small" onClick={() => void shuffleSeats()}>
+            🔀 تغییر صندلی تصادفی
+          </button>
+          <input
+            placeholder="جایزه بازی…"
+            defaultValue={room.prize_text ?? ''}
+            onBlur={(e) => {
+              if (e.target.value !== (room.prize_text ?? '')) void setToggle({ prize_text: e.target.value })
+            }}
+            style={{ background: '#18181b', color: '#f4f4f5', border: '1px solid #3f3f46', borderRadius: 8, padding: '6px 10px' }}
+          />
+        </div>
+      )}
+
       <div
         style={{
           marginTop: 20,
@@ -262,15 +468,30 @@ export default function WaitingRoom() {
                 }}
               >
                 <div>
+                  {m.seat ? <span style={{ color: '#fbbf24', fontWeight: 900, marginInlineEnd: 8 }}>{m.seat}</span> : null}
                   <b>{m.username ?? `کاربر ${m.user_id}`}</b>
                   {m.user_id === room.host_id && (
                     <span className="chip" style={{ marginInlineStart: 8 }}>میزبان</span>
+                  )}
+                  {m.is_moderator && (
+                    <span className="chip primary" style={{ marginInlineStart: 8 }}>ناظر</span>
                   )}
                 </div>
                 <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
                   <span className={`chip ${m.is_ready ? 'success' : ''}`}>
                     {m.is_ready ? 'آماده' : 'آماده نیست'}
                   </span>
+                  {m.user_id === user?.id && (
+                    <select
+                      style={{ background: '#18181b', color: '#f4f4f5', border: '1px solid #3f3f46', borderRadius: 8, padding: '4px 8px' }}
+                      value={m.seat ?? ''}
+                      onChange={(e) => void chooseSeat(Number(e.target.value))}
+                    >
+                      {Array.from({ length: room.max_players }, (_, i) => i + 1).map((s) => (
+                        <option key={s} value={s}>صندلی {s}</option>
+                      ))}
+                    </select>
+                  )}
                   {isHostEffective && m.user_id !== user?.id && (
                     <button
                       type="button"
