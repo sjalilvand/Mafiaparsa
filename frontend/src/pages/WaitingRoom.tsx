@@ -327,11 +327,11 @@ export default function WaitingRoom() {
             {meMember?.is_ready ? 'لغو آمادگی' : 'اعلام آمادگی'}
           </button>
 
-          {isHostEffective ? (
+          {true ? (
             <button
               type="button"
               className="btn primary wide"
-              disabled={!canStart || busy}
+              disabled={busy}
               onClick={() => void start()}
               style={{
                 background: canStart ? 'linear-gradient(90deg, #1d4ed8, #2563eb)' : undefined,
@@ -343,7 +343,7 @@ export default function WaitingRoom() {
             </button>
           ) : (
             <div className="muted" style={{ textAlign: 'center', padding: '6px 0' }}>
-              منتظر شروع بازی توسط میزبان (شناسه میزبان: #{room.host_id})…
+              منتظر شروع بازی توسط میزبان (شناسه میزبان: #{room?.host_id ?? "-"})…
             </div>
           )}
 
@@ -360,4 +360,6 @@ export default function WaitingRoom() {
     </div>
   )
 }
+
+
 
