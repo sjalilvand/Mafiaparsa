@@ -1,0 +1,37 @@
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: mafia
+      POSTGRES_PASSWORD: mafia
+      POSTGRES_DB: mafia
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mafia"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  backend:
+    build: ./backend
+    environment:
+      DATABASE_URL: postgresql+psycopg2://mafia:mafia@db:5432/mafia
+      SECRET_KEY: change-me-in-production
+      OTP_DEV_MODE: "true"          # set to "false" and wire an SMS gateway in production
+      ADMIN_PHONE: "09xxxxxxxxx"    # this phone becomes a system admin on first login
+    ports:
+      - "8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  frontend:
+    build: ./frontend
+    ports:
+      - "8080:80"
+    depends_on:
+      - backend
+
+volumes:
+  pgdata:

@@ -1,0 +1,61 @@
+# MafiaParsa - run script (Windows)
+# Starts the FastAPI backend which also serves the built frontend at /.
+# If the venv or the frontend build is missing, it runs the installer first.
+# Usage:
+#   .\deploy\run.ps1 [-Port 8000]
+
+param(
+    [int]$Port = 8000
+)
+
+$ErrorActionPreference = "Stop"
+$RepoRoot = Split-Path -Parent $PSScriptRoot
+
+if (-not (Test-Path (Join-Path $RepoRoot "backend\app\main.py"))) {
+    Write-Error ("backend\app\main.py not found at $RepoRoot - run .\deploy\install.ps1 from the repository that contains deploy\.")
+}
+
+# Auto-install when the venv is missing (first run after a fresh clone).
+$venvPython = Join-Path $RepoRoot ".venv\Scripts\python.exe"
+if (-not (Test-Path $venvPython)) {
+    Write-Host "Python venv not found - running the installer first ..." -ForegroundColor Yellow
+    & (Join-Path $PSScriptRoot "install.ps1") -InstallDir $RepoRoot
+}
+$venvPython = Join-Path $RepoRoot ".venv\Scripts\python.exe"
+if (-not (Test-Path $venvPython)) {
+    Write-Error "venv python still missing after installer - check the installer output above."
+}
+
+# Sanity check: backend deps must be importable inside THIS venv.
+& $venvPython -c "import fastapi, sqlalchemy, uvicorn"
+if ($LASTEXITCODE -ne 0) {
+    Write-Host "Backend dependencies missing in venv - reinstalling ..." -ForegroundColor Yellow
+    & $venvPython -m pip install -r (Join-Path $RepoRoot "backend\requirements.txt")
+    if ($LASTEXITCODE -ne 0) { Write-Error "pip install failed." }
+}
+
+# Port check: Docker containers from 'docker compose up' usually hold :8000
+# (bind error winerror 10013 / 10048). Stop them or pick another port.
+$listener = Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue
+if ($listener) {
+    Write-Error ("Port $Port is already in use. If Docker is running the stack, stop it first:" +
+        "  docker compose down    OR run on another port:  .\deploy\run.ps1 -Port 8001")
+}
+
+$env:OTP_DEV_MODE = if ($env:OTP_DEV_MODE) { $env:OTP_DEV_MODE } else { "true" }
+
+Write-Host "===== Starting MafiaParsa =====" -ForegroundColor Yellow
+Write-Host "Backend + frontend: http://localhost:$Port"
+Write-Host "API docs (Swagger): http://localhost:$Port/docs"
+Write-Host "OTP dev mode is ON -> the login code is displayed on the login screen."
+Write-Host "Press Ctrl+C to stop."
+Write-Host ""
+
+Start-Process "http://localhost:$Port"
+
+Push-Location (Join-Path $RepoRoot "backend")
+try {
+    & $venvPython -m uvicorn app.main:app --host 0.0.0.0 --port $Port
+} finally {
+    Pop-Location
+}

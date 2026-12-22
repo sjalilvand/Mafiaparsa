@@ -1,0 +1,31 @@
+ALTER TABLE users
+    ADD COLUMN IF NOT EXISTS coins INTEGER NOT NULL DEFAULT 500,
+    ADD COLUMN IF NOT EXISTS active_avatar_json JSONB NOT NULL DEFAULT '{}'::jsonb;
+
+CREATE TABLE IF NOT EXISTS avatar_items (
+    id SERIAL PRIMARY KEY,
+    slug VARCHAR(64) UNIQUE NOT NULL,
+    title VARCHAR(120) NOT NULL,
+    category VARCHAR(32) NOT NULL,
+    price_coins INTEGER NOT NULL DEFAULT 0,
+    config_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    is_active BOOLEAN NOT NULL DEFAULT TRUE
+);
+
+CREATE TABLE IF NOT EXISTS user_avatars (
+    id SERIAL PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    item_id INTEGER NOT NULL REFERENCES avatar_items(id) ON DELETE CASCADE,
+    purchased_at TIMESTAMP NOT NULL DEFAULT NOW(),
+    UNIQUE(user_id, item_id)
+);
+
+CREATE TABLE IF NOT EXISTS coin_orders (
+    id SERIAL PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    pack_code VARCHAR(32) NOT NULL,
+    coins_amount INTEGER NOT NULL,
+    price_toman INTEGER NOT NULL,
+    status VARCHAR(24) NOT NULL DEFAULT 'paid',
+    created_at TIMESTAMP NOT NULL DEFAULT NOW()
+);
