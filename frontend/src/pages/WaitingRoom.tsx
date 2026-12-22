@@ -75,7 +75,13 @@ export default function WaitingRoom() {
   if (!room) {
     return (
       <div dir="rtl" style={{ maxWidth: 960, margin: '36px auto', padding: '0 16px' }}>
-        <div className="empty">{error || 'در حال بارگذاری اطلاعات اتاق…'}</div>
+        <div className="empty">
+          <div>{error || 'در حال بارگذاری اطلاعات اتاق…'}</div>
+          <div style={{ marginTop: 12, display: 'flex', gap: 8, justifyContent: 'center' }}>
+            <button type="button" className="btn small primary" onClick={() => void loadRoom()}>تلاش مجدد</button>
+            <button type="button" className="btn small" onClick={() => navigate('/lobby')}>بازگشت به لابی</button>
+          </div>
+        </div>
       </div>
     )
   }
@@ -354,3 +360,4 @@ export default function WaitingRoom() {
     </div>
   )
 }
+
