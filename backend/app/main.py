@@ -8,6 +8,7 @@ from app.routers import role_avatars
 """
 
 import logging
+import asyncio
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -25,6 +26,7 @@ from app.chat.router import router as chat_router
 from app.core.config import settings
 from app.core.database import Base, SessionLocal, engine
 from app.game_engine import engine as game_engine
+from app.ws import manager
 from app.game_engine.router import router as game_router
 from app.ranking.router import router as ranking_router
 from app.realtime import router as realtime_router
@@ -34,6 +36,8 @@ from app.scenarios.router import router as scenarios_router
 from app.seed import seed_all
 from app.users.router import router as users_router
 from app.routers.shop import router as shop_router
+from app.routers.voice import router as voice_router
+from app.ranking.tournaments import router as tournaments_router
 
 FRONTEND_DIST = Path(__file__).resolve().parents[2] / "frontend" / "dist"
 
@@ -84,6 +88,7 @@ async def lifespan(app: FastAPI):
         seed_all(db)
     finally:
         db.close()
+    manager.set_loop(asyncio.get_running_loop())
     yield
     for task in list(game_engine.TIMERS.values()):
         task.cancel()
@@ -116,6 +121,8 @@ app.include_router(chat_router)
 app.include_router(reports_router)
 app.include_router(ranking_router)
 app.include_router(admin_router)
+app.include_router(voice_router)
+app.include_router(tournaments_router)
 app.include_router(realtime_router)
 
 

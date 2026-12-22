@@ -125,6 +125,8 @@ export default function GamePage() {
       speak('شب معارفه: مافیاها یکدیگر را می‌شناسند.')
     } else if (event === 'narrator.say' && typeof data.text === 'string') {
       speak(data.text)
+    } else if (event === 'notification.new') {
+      window.dispatchEvent(new CustomEvent('mafia-notification'))
     } else if (event === 'game.will_open' || event === 'game.challenge_given' || event === 'game.challenge_updated' || event === 'game.moderation' || event === 'game.defense_nomination' || event === 'game.defense_started' || event === 'game.will_recorded') {
       if (event === 'game.will_open') speak('بازیکن حذف‌شده فرصت وصیت دارد.')
       if (event === 'game.defense_nomination') speak('رأی‌گیری دفاعیه آغاز شد.')

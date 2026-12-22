@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.security import get_current_user
+from app.ws import manager
 from app.models import Notification, Report, Room, User, utcnow
 
 router = APIRouter(prefix="/api/reports", tags=["reports"])
@@ -41,6 +42,9 @@ def create_report(
             body=f"گزارشی روی {target.username or 'یک کاربر'} ثبت شد.",
         ))
     db.commit()
+    manager.push([a.id for a in admins], "notification.new",
+                 {"type": "report", "title": "گزارش تخلف جدید",
+                  "body": f"گزارشی روی {target.username or 'یک کاربر'} ثبت شد."})
     return {"ok": True, "report_id": report.id, "created_at": utcnow()}
 
 

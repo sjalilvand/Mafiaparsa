@@ -21,6 +21,7 @@ from app.models import (
     utcnow,
 )
 from app.schemas import UpdateMeRequest
+from app.ws import manager
 
 router = APIRouter(prefix="/api/users", tags=["users"])
 
@@ -185,6 +186,9 @@ def friend_request(
         )
     )
     db.commit()
+    manager.push([user_id], "notification.new",
+                 {"type": "friend_request", "title": "درخواست دوستی جدید",
+                  "body": f"{user.username or 'کاربر'} درخواست دوستی فرستاد."})
     return {"ok": True}
 
 
@@ -215,6 +219,10 @@ def friend_respond(
     else:
         db.delete(req)
     db.commit()
+    if accept:
+        manager.push([user_id], "notification.new",
+                     {"type": "friend_accepted", "title": "درخواست دوستی پذیرفته شد",
+                      "body": f"{user.username or 'کاربر'} درخواست شما را پذیرفت."})
     return {"ok": True}
 
 
@@ -244,17 +252,64 @@ def notifications(user: User = Depends(get_current_user), db: Session = Depends(
         .limit(50)
         .all()
     )
-    return [
-        {
-            "id": n.id,
-            "type": n.type,
-            "title": n.title,
-            "body": n.body,
-            "is_read": n.is_read,
-            "created_at": n.created_at,
-        }
-        for n in rows
-    ]
+    unread = (
+        db.query(Notification)
+        .filter(Notification.user_id == user.id, Notification.is_read.is_(False))
+        .count()
+    )
+    return {
+        "items": [
+            {
+                "id": n.id,
+                "type": n.type,
+                "title": n.title,
+                "body": n.body,
+                "is_read": n.is_read,
+                "created_at": n.created_at,
+            }
+            for n in rows
+        ],
+        "unread": unread,
+    }
+
+
+@router.post("/me/notifications/read-all")
+def notifications_read_all(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    db.query(Notification).filter(Notification.user_id == user.id, Notification.is_read.is_(False)).update(
+        {"is_read": True}
+    )
+    db.commit()
+    return {"ok": True}
+
+
+@router.post("/me/notifications/{notification_id}/read")
+def notification_read_one(
+    notification_id: int,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    row = db.query(Notification).filter(Notification.id == notification_id,
+                                        Notification.user_id == user.id).first()
+    if row is None:
+        raise HTTPException(status_code=404, detail="اعلان پیدا نشد.")
+    row.is_read = True
+    db.commit()
+    return {"ok": True}
+
+
+@router.delete("/me/notifications/{notification_id}")
+def notification_delete(
+    notification_id: int,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    row = db.query(Notification).filter(Notification.id == notification_id,
+                                        Notification.user_id == user.id).first()
+    if row is None:
+        raise HTTPException(status_code=404, detail="اعلان پیدا نشد.")
+    db.delete(row)
+    db.commit()
+    return {"ok": True}
 
 
 @router.post("/me/notifications/read")

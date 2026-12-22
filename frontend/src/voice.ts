@@ -9,7 +9,30 @@ export interface VoiceUserState {
   speaking: boolean
 }
 
-const ICE_SERVERS: RTCIceServer[] = [{ urls: 'stun:stun.l.google.com:19302' }]
+const FALLBACK_ICE: RTCIceServer[] = [{ urls: 'stun:stun.l.google.com:19302' }]
+
+// TURN/STUN config from the server (deploy coturn — deploy/turn/README_TURN.md).
+let cachedIce: RTCIceServer[] | null = null
+async function iceServers(): Promise<RTCIceServer[]> {
+  if (cachedIce) return cachedIce
+  try {
+    const token = getToken()
+    const res = await fetch('/api/voice/ice-servers', {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    })
+    if (res.ok) {
+      const data = await res.json()
+      if (Array.isArray(data.ice_servers) && data.ice_servers.length > 0) {
+        const servers = data.ice_servers as RTCIceServer[]
+        cachedIce = servers
+        return servers
+      }
+    }
+  } catch {
+    /* fall back to public STUN */
+  }
+  return FALLBACK_ICE
+}
 
 export function useVoice(roomId: number | null, myId: number | null) {
   const [joined, setJoined] = useState(false)
@@ -55,7 +78,7 @@ export function useVoice(roomId: number | null, myId: number | null) {
   const createPeer = useCallback(
     async (peerId: number, initiator: boolean) => {
       if (pcsRef.current.has(peerId)) return
-      const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS })
+      const pc = new RTCPeerConnection({ iceServers: await iceServers() })
       pcsRef.current.set(peerId, pc)
 
       localStreamRef.current?.getTracks().forEach((track) => pc.addTrack(track, localStreamRef.current!))

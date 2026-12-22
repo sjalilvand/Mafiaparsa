@@ -1,10 +1,12 @@
 // Season leaderboard (RANK module).
 
 import { useEffect, useState } from 'react'
+import { useNavigate } from "react-router-dom"
 import { api } from '../api'
 import type { LeaderboardRow } from '../types'
 
 export default function Leaderboard() {
+  const navigate = useNavigate()
   const [rows, setRows] = useState<LeaderboardRow[]>([])
   const [error, setError] = useState('')
 
@@ -16,7 +18,8 @@ export default function Leaderboard() {
 
   return (
     <>
-      <div className="page-head"><h1>جدول رتبه‌بندی فصل</h1></div>
+      <div className="page-head"><h1>جدول رتبه‌بندی فصل</h1>
+        <button className="btn small primary" onClick={() => navigate("/tournaments")}>🏆 مسابقات فصلی</button></div>
       {error && <div className="alert error">{error}</div>}
       <div className="card">
         {rows.length === 0 ? (

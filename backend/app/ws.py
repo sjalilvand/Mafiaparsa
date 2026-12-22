@@ -23,6 +23,33 @@ class ConnectionManager:
         self.rooms: dict[int, dict[int, WebSocket]] = {}
         # room_id -> {user_id: {mic_on, speaking}}  (voice presence)
         self.voice: dict[int, dict[int, dict[str, bool]]] = {}
+        # main event loop — lets sync code (engine/services) push safely
+        self._loop: asyncio.AbstractEventLoop | None = None
+
+    def set_loop(self, loop: asyncio.AbstractEventLoop) -> None:
+        self._loop = loop
+
+    def push(self, user_ids, event: str, data: Any) -> None:
+        """Thread-safe push usable from sync endpoints and the game engine."""
+        if self._loop is None:
+            return
+        payload = self._message(event, data)
+        targets = set(user_ids)
+
+        def _send() -> None:
+            for conns in self.rooms.values():
+                for uid in targets:
+                    ws = conns.get(uid)
+                    if ws is not None:
+                        try:
+                            asyncio.create_task(ws.send_text(payload))
+                        except Exception:
+                            pass
+
+        try:
+            self._loop.call_soon_threadsafe(_send)
+        except Exception:
+            pass
 
     # ------------------------------------------------------------ sockets --
     async def connect(self, room_id: int, user_id: int, ws: WebSocket) -> None:

@@ -22,6 +22,8 @@ import Friends from './pages/Friends'
 import Settings from './pages/Settings'
 import ScenarioGuide from './pages/ScenarioGuide'
 import WatchPage from "./pages/WatchPage"
+import NotificationsPage, { NotificationBell } from "./pages/NotificationsPage"
+import TournamentsPage from "./pages/TournamentsPage"
 import HistoryPage from "./pages/HistoryPage"
 import Admin from './pages/Admin'
 
@@ -56,10 +58,12 @@ function TopBar() {
         <NavLink to="/shop">فروشگاه</NavLink>
         <NavLink to="/avatar">آواتار</NavLink>
         <NavLink to="/leaderboard">رتبه‌بندی</NavLink>
+        <NavLink to="/tournaments">مسابقات</NavLink>
         <NavLink to="/friends">دوستان</NavLink>
         <NavLink to="/guide">راهنما</NavLink>
         <NavLink to="/scenarios">سناریوها</NavLink>
         {user?.is_admin && <NavLink to="/admin">مدیریت</NavLink>}
+        {user && <NotificationBell />}
       </nav>
       {user ? (
         <div className="row" style={{ display: "flex", gap: "8px", alignItems: "center" }}>
@@ -245,6 +249,8 @@ export default function App() {
           <Route path="*" element={<Navigate to="/" replace />} />
           <Route path="/scenarios" element={<RequireAuth><ScenariosPage /></RequireAuth>} />
           <Route path="/watch" element={<RequireAuth><WatchPage /></RequireAuth>} />
+          <Route path="/notifications" element={<RequireAuth><NotificationsPage /></RequireAuth>} />
+          <Route path="/tournaments" element={<RequireAuth><TournamentsPage /></RequireAuth>} />
           <Route path="/history" element={<RequireAuth><HistoryPage /></RequireAuth>} />
         </Routes>
       </main>

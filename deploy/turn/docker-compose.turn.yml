@@ -1,0 +1,8 @@
+services:
+  coturn:
+    image: coturn/coturn:latest
+    network_mode: host
+    restart: unless-stopped
+    volumes:
+      - ./turnserver.conf:/etc/coturn/turnserver.conf:ro
+    # network_mode:host تا بازه UDP 49152-65535 مستقیم کار کند

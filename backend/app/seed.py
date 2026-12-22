@@ -5,7 +5,7 @@ night). Safe to run on every startup.
 A scenario role with count == 0 means "auto-fill with the remaining citizens".
 """
 
-from app.models import Role, Scenario, ScenarioRole, ScenarioVersion
+from app.models import Role, Scenario, ScenarioRole, ScenarioVersion, Season, Tournament, utcnow
 
 ROLES = [
     {
@@ -269,4 +269,19 @@ def seed_all(db) -> None:
         for code, count in data["roles"]:
             db.add(ScenarioRole(scenario_version_id=version.id, role_id=role_by_code[code].id, count=count))
         scenario.current_version_id = version.id
+    db.commit()
+
+    # --- فصل رتبه‌بندی + جام شروع (مسابقات فصلی، فاز ۳ سند) ---
+    from datetime import timedelta
+
+    season = db.query(Season).filter(Season.is_active.is_(True)).first()
+    if season is None:
+        season = Season(name="فصل ۱ — زمستان", starts_at=utcnow(),
+                        ends_at=utcnow() + timedelta(days=90), is_active=True)
+        db.add(season)
+        db.flush()
+    if db.query(Tournament).filter(Tournament.status.in_(("open", "running"))).count() == 0:
+        db.add(Tournament(season_id=season.id, name="جام مافیا پارسا",
+                          prize_text="نشان قهرمانی فصل + قاب طلایی آواتار",
+                          status="open", starts_at=utcnow(), ends_at=utcnow() + timedelta(days=30)))
     db.commit()

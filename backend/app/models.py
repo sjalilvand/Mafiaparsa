@@ -416,3 +416,46 @@ class Challenge(Base):
     created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
 
     __table_args__ = (UniqueConstraint("game_id", "giver_gp_id", name="uq_challenge_giver_once"),)
+
+
+# ------------------------------------------------ 13. Seasons & tournaments --
+class Season(Base):
+    """فصل رتبه‌بندی (§12 سند): رتبه فصلی، رقابت دوره‌ای."""
+
+    __tablename__ = "seasons"
+
+    id = Column(Integer, primary_key=True)
+    name = Column(String(100), nullable=False)
+    starts_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
+    ends_at = Column(DateTime(timezone=True), nullable=False)
+    is_active = Column(Boolean, default=True, nullable=False)
+
+
+class Tournament(Base):
+    """مسابقه/لیگ فصلی (فاز ۳ سند)."""
+
+    __tablename__ = "tournaments"
+
+    id = Column(Integer, primary_key=True)
+    season_id = Column(Integer, ForeignKey("seasons.id"), nullable=False, index=True)
+    name = Column(String(120), nullable=False)
+    prize_text = Column(String(200), nullable=True)
+    # open | running | finished
+    status = Column(String(20), default="open", nullable=False)
+    starts_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
+    ends_at = Column(DateTime(timezone=True), nullable=False)
+    created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+class TournamentParticipant(Base):
+    __tablename__ = "tournament_participants"
+
+    id = Column(Integer, primary_key=True)
+    tournament_id = Column(Integer, ForeignKey("tournaments.id"), nullable=False, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    points = Column(Integer, default=0, nullable=False)
+    wins = Column(Integer, default=0, nullable=False)
+    games_played = Column(Integer, default=0, nullable=False)
+    joined_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+    __table_args__ = (UniqueConstraint("tournament_id", "user_id", name="uq_tournament_participant"),)

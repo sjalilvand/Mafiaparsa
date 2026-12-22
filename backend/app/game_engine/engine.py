@@ -31,6 +31,7 @@ from app.models import (
     Challenge,
     DefenseVote,
     ModerationAction,
+    Notification,
     Role,
     RoleAction,
     Room,
@@ -38,6 +39,8 @@ from app.models import (
     Scenario,
     ScenarioRole,
     ScenarioVersion,
+    TournamentParticipant,
+    Tournament,
     UserProfile,
     UserScore,
     Vote,
@@ -670,6 +673,7 @@ def finish_game(db: Session, game: Game, winner: str, broadcasts: list[dict]) ->
 
     _update_scores(db, players)
 
+
     reveal = [
         {"user_id": gp.user_id, "username": _username(db, gp.user_id),
          "role_title": role_cache[gp.role_id].title, "role_code": role_cache[gp.role_id].code,
@@ -684,6 +688,14 @@ def finish_game(db: Session, game: Game, winner: str, broadcasts: list[dict]) ->
     }[winner]
     _event(db, game, "game_finished", {"winner": winner, "players": reveal, "text": winner_text})
     _system_chat(db, game.room_id, game.id, f"پایان بازی — {winner_text}")
+    # ---- اعلان‌های پیشرفته: نتیجه بازی برای همه بازیکنان ----
+    for gp in players:
+        db.add(Notification(user_id=gp.user_id, type="game_result",
+                            title="پایان بازی مافیا",
+                            body=f"{winner_text} نقش شما: {role_cache[gp.role_id].title}."))
+    db.commit()
+    manager.push([gp.user_id for gp in players], "notification.new",
+                 {"type": "game_result", "title": "پایان بازی مافیا", "body": winner_text})
 
     room = db.get(Room, game.room_id)
     room.status = "open"
@@ -718,6 +730,22 @@ def _update_scores(db: Session, players: list[GamePlayer]) -> None:
         if profile:
             profile.level = score.level
             profile.xp = score.xp
+        # ---- مسابقات فصلی: امتیاز تورنمنت‌های فعال به‌روزرسانی می‌شود ----
+        now = as_utc(utcnow())
+        active_ts = [
+            t for t in db.query(Tournament)
+            .filter(Tournament.status.in_(("open", "running"))).all()
+            if as_utc(t.starts_at) <= now <= as_utc(t.ends_at)
+        ]
+        for t in active_ts:
+            tp = db.query(TournamentParticipant).filter(
+                TournamentParticipant.tournament_id == t.id,
+                TournamentParticipant.user_id == gp.user_id).first()
+            if tp is not None:
+                tp.games_played += 1
+                tp.points += 13 if gp.won else 3
+                if gp.won:
+                    tp.wins += 1
     db.commit()
 
 
