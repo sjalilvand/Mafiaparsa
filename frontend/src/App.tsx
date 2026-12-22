@@ -67,6 +67,21 @@ function TopBar() {
       </nav>
       {user ? (
         <div className="row" style={{ display: "flex", gap: "8px", alignItems: "center" }}>
+          <img
+            src={user.avatar_url || "/default-avatar.png"}
+            alt="آواتار"
+            style={{
+              width: 36,
+              height: 36,
+              borderRadius: "50%",
+              objectFit: "cover",
+              border: "2px solid rgba(245,158,11,0.6)",
+              background: "#18181b",
+            }}
+            onError={(e) => {
+              (e.currentTarget as HTMLImageElement).src = "/default-avatar.png"
+            }}
+          />
           <span className="chip primary">سطح {user.level}</span>
           <button
             className="btn small"

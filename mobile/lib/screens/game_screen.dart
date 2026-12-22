@@ -20,6 +20,8 @@ class _GameScreenState extends State<GameScreen> {
   Map<String, dynamic>? _state;
   final _socket = RoomSocketService();
   StreamSubscription? _sub;
+  Timer? _pollTimer;
+  bool _socketConnected = false;
   String? _error;
   int? _selectedGp;
 
@@ -33,7 +35,7 @@ class _GameScreenState extends State<GameScreen> {
           setState(() => _error = e.toString());
           return <String, dynamic>{};
         });
-        _socket.connect((ModalRoute.of(context)!.settings.arguments as int)); // reconnected by server too
+        // NOTE: the room socket needs room_id (not game_id) — connected in _apply.
       }
     }
   }
@@ -41,6 +43,21 @@ class _GameScreenState extends State<GameScreen> {
   void _apply(Map<String, dynamic> s) {
     if (!mounted) return;
     setState(() => _state = s);
+    final roomId = s['room_id'];
+    if (roomId is int && !_socketConnected) {
+      _socketConnected = true;
+      _socket.connect(roomId);
+      _sub = _socket.events.listen((event) {
+        final name = event['event']?.toString();
+        if (name == 'game.phase_changed' ||
+            name == 'game.started' ||
+            name == 'game.finished' ||
+            name == 'game.vote_result' ||
+            name == 'game.action_registered') {
+          _refresh();
+        }
+      });
+    }
   }
 
   Future<void> _refresh() async {
@@ -56,7 +73,15 @@ class _GameScreenState extends State<GameScreen> {
   @override
   void initState() {
     super.initState();
-    Timer.periodic(const Duration(seconds: 5), (_) => _refresh());
+    _pollTimer = Timer.periodic(const Duration(seconds: 5), (_) => _refresh());
+  }
+
+  @override
+  void dispose() {
+    _pollTimer?.cancel();
+    _sub?.cancel();
+    _socket.dispose();
+    super.dispose();
   }
 
   Future<void> _post(String path, [Map<String, dynamic>? body]) async {

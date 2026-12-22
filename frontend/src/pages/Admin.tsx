@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { api } from '../api'
 import { useAuth } from '../state'
 
-type Tab = 'dashboard' | 'users' | 'rooms' | 'scenarios' | 'reports' | 'audit'
+type Tab = 'dashboard' | 'users' | 'rooms' | 'scenarios' | 'reports' | 'audit' | 'avatars'
 
 interface Dashboard {
   online_users: number
@@ -66,6 +66,15 @@ interface AuditRow {
   created_at: string
 }
 
+interface RoleAvatarRow {
+  id: number
+  role_key: string
+  role_name_fa: string
+  team: string
+  scenario_tag: string
+  avatar_url: string
+}
+
 export default function Admin() {
   const { user } = useAuth()
   const [tab, setTab] = useState<Tab>('dashboard')
@@ -75,6 +84,8 @@ export default function Admin() {
   const [scenarios, setScenarios] = useState<AdminScenario[]>([])
   const [reports, setReports] = useState<AdminReport[]>([])
   const [audit, setAudit] = useState<AuditRow[]>([])
+  const [roleAvatars, setRoleAvatars] = useState<RoleAvatarRow[]>([])
+  const [newRoleKey, setNewRoleKey] = useState('')
   const [error, setError] = useState('')
 
   const load = useCallback(() => {
@@ -86,6 +97,7 @@ export default function Admin() {
     if (tab === 'scenarios') void safe(api<AdminScenario[]>('/api/admin/scenarios'), setScenarios)
     if (tab === 'reports') void safe(api<AdminReport[]>('/api/admin/reports?status=all'), setReports)
     if (tab === 'audit') void safe(api<AuditRow[]>('/api/admin/audit-logs'), setAudit)
+    if (tab === 'avatars') void safe(api<RoleAvatarRow[]>('/api/role-avatars'), setRoleAvatars)
   }, [tab])
 
   useEffect(load, [load])
@@ -114,6 +126,15 @@ export default function Admin() {
     load()
   }
 
+  const uploadRoleAvatar = async (roleKey: string, name: string, file: File) => {
+    const form = new FormData()
+    form.append('file', file)
+    if (name) form.append('name', name)
+    await api(`/api/role-avatars/${roleKey}`, { method: 'PUT', body: form })
+    setError('')
+    load()
+  }
+
   const tabs: { key: Tab; label: string }[] = [
     { key: 'dashboard', label: 'داشبورد' },
     { key: 'users', label: 'کاربران' },
@@ -121,6 +142,7 @@ export default function Admin() {
     { key: 'scenarios', label: 'سناریوها' },
     { key: 'reports', label: 'گزارش‌ها' },
     { key: 'audit', label: 'سوابق مدیریتی' },
+    { key: 'avatars', label: 'آواتار نقش‌ها' },
   ]
 
   return (
@@ -282,6 +304,83 @@ export default function Admin() {
                     <td className="muted">{new Date(a.created_at).toLocaleString('fa-IR')}</td>
                   </tr>
                 ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {tab === 'avatars' && (
+        <div className="card">
+          <h2 style={{ marginTop: 0 }}>آواتار نقش‌ها</h2>
+          <p className="muted" style={{ fontSize: 13, lineHeight: 2 }}>
+            تصویر هر نقش را از اینجا آپلود کنید. فایل‌ها در پوشه <b dir="ltr">backend\uploads\roles</b> روی سرور
+            ذخیره می‌شوند (git-ignored — با <b dir="ltr">git reset</b> یا به‌روزرسانی کد پاک نمی‌شوند) و در صفحه
+            سناریوها، استودیو آواتار و صفحه بازی نمایش داده می‌شوند. فرمت PNG/JPG/WebP، حداکثر ۲ مگابایت.
+          </p>
+          <div className="row" style={{ gap: 10, marginBottom: 12, flexWrap: 'wrap' }}>
+            <input
+              dir="ltr"
+              placeholder="کلید نقش جدید (مثلاً takavar)"
+              value={newRoleKey}
+              onChange={(e) => setNewRoleKey(e.target.value)}
+              style={{ maxWidth: 260 }}
+            />
+            <label className={`btn small ${newRoleKey.trim() ? 'primary' : ''}`} style={{ cursor: newRoleKey.trim() ? 'pointer' : 'not-allowed' }}>
+              آپلود برای نقش جدید
+              <input
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                hidden
+                disabled={!newRoleKey.trim()}
+                onChange={(e) => {
+                  const f = e.target.files?.[0]
+                  if (f) void uploadRoleAvatar(newRoleKey.trim(), newRoleKey.trim(), f).catch((err) => setError((err as Error).message))
+                  e.target.value = ''
+                }}
+              />
+            </label>
+            <span className="muted" style={{ fontSize: 12 }}>اگر نقش در دیتابیس نباشد با همین کلید ساخته می‌شود.</span>
+          </div>
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr><th>تصویر</th><th>کلید نقش</th><th>نام</th><th>تیم</th><th>آپلود عکس جدید</th></tr>
+              </thead>
+              <tbody>
+                {roleAvatars.map((r) => (
+                  <tr key={r.role_key}>
+                    <td>
+                      <img
+                        src={r.avatar_url}
+                        alt={r.role_name_fa}
+                        style={{ width: 44, height: 44, borderRadius: '50%', objectFit: 'cover', border: '2px solid rgba(245,158,11,0.5)', background: '#18181b' }}
+                        onError={(e) => { (e.currentTarget as HTMLImageElement).src = '/default-avatar.png' }}
+                      />
+                    </td>
+                    <td dir="ltr">{r.role_key}</td>
+                    <td>{r.role_name_fa}</td>
+                    <td><span className={`chip ${r.team === 'مافیا' ? 'danger' : 'success'}`}>{r.team}</span></td>
+                    <td>
+                      <label className="btn small primary" style={{ cursor: 'pointer' }}>
+                        انتخاب عکس
+                        <input
+                          type="file"
+                          accept="image/png,image/jpeg,image/webp"
+                          hidden
+                          onChange={(e) => {
+                            const f = e.target.files?.[0]
+                            if (f) void uploadRoleAvatar(r.role_key, r.role_name_fa, f).catch((err) => setError((err as Error).message))
+                            e.target.value = ''
+                          }}
+                        />
+                      </label>
+                    </td>
+                  </tr>
+                ))}
+                {roleAvatars.length === 0 && (
+                  <tr><td colSpan={5} className="muted">هیچ نقشی در دیتابیس ثبت نشده — با فرم بالا اولین نقش را بسازید.</td></tr>
+                )}
               </tbody>
             </table>
           </div>

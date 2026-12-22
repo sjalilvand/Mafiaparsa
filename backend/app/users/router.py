@@ -3,7 +3,10 @@
 USR module of the design document.
 """
 
-from fastapi import APIRouter, Depends, HTTPException
+import pathlib
+import time
+
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
@@ -80,6 +83,54 @@ def update_me(
         profile.bio = body.bio
     db.commit()
     return {"ok": True}
+
+
+# ----------------------------------------------------------- avatar upload --
+AVATAR_DIR = pathlib.Path(__file__).resolve().parents[2] / "uploads" / "avatars"
+AVATAR_TYPES = {"image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp"}
+AVATAR_MAX_BYTES = 2 * 1024 * 1024
+
+
+def _delete_own_upload(avatar_url: str | None) -> None:
+    """بهترین تلاش برای حذف فایل قبلی کاربر از uploads (فقط مسیرهای خودمان)."""
+    if not avatar_url or not avatar_url.startswith("/avatars/uploads/avatars/"):
+        return
+    name = avatar_url.rsplit("/", 1)[-1].split("?")[0]
+    target = AVATAR_DIR / name
+    try:
+        target.unlink()
+    except OSError:
+        pass
+
+
+@router.post("/me/avatar")
+async def upload_my_avatar(
+    file: UploadFile = File(...),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    ext = AVATAR_TYPES.get((file.content_type or "").lower())
+    if not ext:
+        raise HTTPException(status_code=400, detail="فرمت تصویر باید PNG، JPG یا WebP باشد.")
+    data = await file.read()
+    if len(data) > AVATAR_MAX_BYTES:
+        raise HTTPException(status_code=400, detail="حجم تصویر باید کمتر از ۲ مگابایت باشد.")
+
+    _delete_own_upload(user.avatar_url)
+    AVATAR_DIR.mkdir(parents=True, exist_ok=True)
+    target = AVATAR_DIR / f"user_{user.id}_{int(time.time())}{ext}"
+    target.write_bytes(data)
+    user.avatar_url = f"/avatars/uploads/avatars/{target.name}"
+    db.commit()
+    return {"avatar_url": user.avatar_url}
+
+
+@router.delete("/me/avatar")
+def clear_my_avatar(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    _delete_own_upload(user.avatar_url)
+    user.avatar_url = None
+    db.commit()
+    return {"avatar_url": None}
 
 
 @router.get("/search")

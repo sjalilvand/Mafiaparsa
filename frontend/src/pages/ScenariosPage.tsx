@@ -74,6 +74,8 @@ export default function ScenariosPage() {
   const navigate = useNavigate();
   const [apiScenarios, setApiScenarios] = useState<ApiScenario[]>([]);
   const [selectedKey, setSelectedKey] = useState<string>(FEATURED_SCENARIOS[0].key);
+  // نقشه نام نقش → تصویر آپلودشده در دیتابیس (مقصد: عکس‌های شما به‌جای ایموجی)
+  const [roleImageByName, setRoleImageByName] = useState<Record<string, string>>({});
 
   useEffect(() => {
     api<ApiScenario[]>("/api/scenarios")
@@ -81,9 +83,25 @@ export default function ScenariosPage() {
         if (Array.isArray(rows)) setApiScenarios(rows);
       })
       .catch(() => {});
+    api<{ role_key: string; role_name_fa: string; avatar_url: string }[]>("/api/role-avatars")
+      .then((rows) => {
+        const m: Record<string, string> = {};
+        for (const r of rows || []) {
+          if (r?.role_name_fa && r?.avatar_url) m[r.role_name_fa] = r.avatar_url.split("?")[0];
+        }
+        setRoleImageByName(m);
+      })
+      .catch(() => {});
   }, []);
 
   const current = FEATURED_SCENARIOS.find((s) => s.key === selectedKey) || FEATURED_SCENARIOS[0];
+
+  // تطبیق نام نقش: اول دقیق («کارآگاه (تکاور)»)، بعد بدون داخل پرانتز («کارآگاه»)
+  const roleImage = (name: string): string | null => {
+    if (roleImageByName[name]) return roleImageByName[name];
+    const stripped = name.replace(/\s*[（(].*?[)）]\s*/g, "").trim();
+    return roleImageByName[stripped] || null;
+  };
 
   return (
     <div dir="rtl" style={{ maxWidth: 1140, margin: "28px auto", padding: "0 18px 56px", color: "#f4f4f5" }}>
@@ -196,7 +214,21 @@ export default function ScenariosPage() {
                 }}
               >
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                  <span style={{ fontSize: 22 }}>{r.badge}</span>
+                  {(() => {
+                    const img = roleImage(r.name);
+                    return img ? (
+                      <img
+                        src={img}
+                        alt={r.name}
+                        onError={(e) => {
+                          (e.currentTarget as HTMLImageElement).style.display = "none";
+                        }}
+                        style={{ width: 46, height: 46, borderRadius: "50%", objectFit: "cover", border: "2px solid rgba(245,158,11,0.6)", background: "#18181b" }}
+                      />
+                    ) : (
+                      <span style={{ fontSize: 22 }}>{r.badge}</span>
+                    );
+                  })()}
                   <span className={`chip ${isMafia ? "danger" : "success"}`}>{r.team}</span>
                 </div>
                 <div style={{ marginTop: 10, fontSize: 17, fontWeight: 900, color: "#fff" }}>{r.name}</div>

@@ -532,13 +532,20 @@ export default function WaitingRoom() {
           <h2 style={{ margin: 0, fontSize: 18, color: '#fbbf24' }}>کنترل‌های اتاق</h2>
 
           {!canStart && (
-            <div className="alert info" style={{ margin: 0 }}>
-              شرط شروع: بین {sMin} تا {sMax} بازیکن و اعلام آمادگی همه.
-              {notReadyNames.length > 0 && (
-                <div style={{ marginTop: 6, fontSize: 12 }}>
-                  منتظر آمادگی: {notReadyNames.join('، ')}
-                </div>
-              )}
+            <div className="alert info" style={{ margin: 0, fontSize: 14, lineHeight: 2 }}>
+              <div style={{ fontWeight: 900, color: '#fbbf24' }}>شرط شروع بازی — هر دو باید سبز باشند:</div>
+              <div>
+                {players.length >= sMin ? '✅' : '❌'} نفرات کافی: {players.length} نفر (حداقل {sMin}، بیشینه {sMax})
+              </div>
+              <div>
+                {notReadyNames.length === 0 ? '✅' : '❌'} آمادگی همه: {readyCount} از {players.length} آماده
+                {notReadyNames.length > 0 && (
+                  <> — منتظرِ: <b style={{ color: '#fca5a5' }}>{notReadyNames.join('، ')}</b></>
+                )}
+              </div>
+              <div style={{ marginTop: 6, fontSize: 12, color: '#d4d4d8' }}>
+                هر بازیکن (میزبان هم) باید دکمه «اعلام آمادگی» را بزند؛ بعد بازی شروع می‌شود.
+              </div>
             </div>
           )}
 

@@ -49,11 +49,27 @@ export default function Profile() {
   return (
     <>
       <div className="page-head"><h1>پروفایل من</h1></div>
-      <ProfileAvatarUploader />
       <div className="card">
+        <ProfileAvatarUploader
+          currentUrl={avatar}
+          onUpdated={(url) => {
+            setAvatar(url)
+            void refresh()
+          }}
+        />
+        <div className="divider" />
         <div className="row" style={{ gap: 16 }}>
-          <div className="avatar" style={{ width: 64, height: 64, fontSize: '1.6rem' }}>
-            {(me.username ?? '?')[0]}
+          <div className="avatar" style={{ width: 64, height: 64, fontSize: '1.6rem', overflow: 'hidden', position: 'relative' }}>
+            {avatar ? (
+              <img
+                src={avatar}
+                alt="آواتار"
+                style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover' }}
+                onError={(e) => { (e.currentTarget as HTMLImageElement).style.display = 'none' }}
+              />
+            ) : (
+              (me.username ?? '?')[0]
+            )}
           </div>
           <div style={{ flex: 1 }}>
             <h2 style={{ marginBottom: 4 }}>{me.username ?? 'بدون نام کاربری'}</h2>

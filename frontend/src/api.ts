@@ -26,8 +26,10 @@ export function wsBase(): string {
 }
 
 export async function api<T = unknown>(path: string, options: RequestInit = {}): Promise<T> {
+  // FormData must keep the browser-generated multipart boundary — no Content-Type.
+  const isForm = typeof FormData !== 'undefined' && options.body instanceof FormData
   const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
+    ...(isForm ? {} : { 'Content-Type': 'application/json' }),
     ...(options.headers as Record<string, string> | undefined),
   }
   const token = getToken()

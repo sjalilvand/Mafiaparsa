@@ -139,6 +139,14 @@ async def unhandled_exception_handler(request: Request, exc: Exception):
     return JSONResponse(status_code=500, content={"detail": "خطای داخلی سرور؛ جزئیات در لاگ سرور ثبت شد."})
 
 
+# ------------------------------------------------------ uploaded avatars --
+# Images uploaded by admins/users live under backend/uploads (git-ignored,
+# so they survive git reset --hard) and are served at /avatars/uploads/...
+UPLOADS_DIR = Path(__file__).resolve().parents[1] / "uploads"
+UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
+app.mount("/avatars/uploads", StaticFiles(directory=UPLOADS_DIR), name="avatars-uploads")
+
+
 # ------------------------------------------------- frontend static (SPA) --
 if (FRONTEND_DIST / "assets").exists():
     app.mount("/assets", StaticFiles(directory=FRONTEND_DIST / "assets"), name="assets")

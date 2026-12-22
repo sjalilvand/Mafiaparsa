@@ -1,4 +1,5 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
+import { api } from "../api";
 
 export interface AvatarConfig {
   bg: string;
@@ -71,6 +72,22 @@ export const AvatarBuilder: React.FC<{
   const [cfg, setCfg] = useState<AvatarConfig>(value);
   const [saving, setSaving] = useState(false);
   const [savedMsg, setSavedMsg] = useState("");
+
+  // تصویرهای نقش از دیتابیس (آپلود ادمین) اولویت دارند؛ در نبودشان تصویر پیش‌فرض مخزن.
+  const [roleSrcMap, setRoleSrcMap] = useState<Record<string, string>>({});
+  useEffect(() => {
+    api<{ role_key: string; avatar_url: string }[]>("/api/role-avatars")
+      .then((rows) => {
+        const m: Record<string, string> = {};
+        for (const r of rows || []) {
+          if (r?.role_key && r.avatar_url) m[r.role_key] = r.avatar_url.split("?")[0];
+        }
+        setRoleSrcMap(m);
+      })
+      .catch(() => {});
+  }, []);
+
+  const roleSrc = (r: { id: string; src: string }) => roleSrcMap[r.id] || r.src;
 
   const frameMeta = FRAME_STYLES[cfg.frame] || {
     label: cfg.frame,
@@ -153,7 +170,7 @@ export const AvatarBuilder: React.FC<{
         >
           {activeRole ? (
             <img
-              src={activeRole.src}
+              src={roleSrc(activeRole)}
               alt={activeRole.label}
               onError={(e) => {
                 (e.currentTarget as HTMLImageElement).style.display = "none";
@@ -176,6 +193,9 @@ export const AvatarBuilder: React.FC<{
               type="button"
               onClick={() => setCfg({ ...cfg, face: r.label, frame: r.frame })}
               style={{
+                display: "flex",
+                alignItems: "center",
+                gap: "6px",
                 padding: "4px 8px",
                 borderRadius: "10px",
                 border: cfg.face === r.label ? "1.5px solid #fbbf24" : "1px solid rgba(255,255,255,0.14)",
@@ -185,6 +205,14 @@ export const AvatarBuilder: React.FC<{
                 cursor: "pointer",
               }}
             >
+              <img
+                src={roleSrc(r)}
+                alt=""
+                onError={(e) => {
+                  (e.currentTarget as HTMLImageElement).style.display = "none";
+                }}
+                style={{ width: 26, height: 26, borderRadius: "50%", objectFit: "cover", background: "#3f3f46" }}
+              />
               {r.label}
             </button>
           ))}

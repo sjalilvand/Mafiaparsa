@@ -106,15 +106,30 @@ if (-not $fetchOk) {
     Write-Host "  backend\.env, .venv and logs were NOT touched."
 }
 
-# ------------------------------------- step 2: frontend build freshness ----
+# ------------------------------- step 2: backend dependencies freshness ----
 Write-Host ""
-Write-Host "Step 2: checking the frontend build ..."
+Write-Host "Step 2: checking backend dependencies ..."
+$venvPython = Join-Path $RepoRoot ".venv\Scripts\python.exe"
+if (Test-Path $venvPython) {
+    & $venvPython -m pip install -r (Join-Path $RepoRoot "backend\requirements.txt") --quiet --disable-pip-version-check
+    if ($LASTEXITCODE -ne 0) {
+        Write-Warning "pip install failed - run manually:  C:\mafiaparsa\.venv\Scripts\python.exe -m pip install -r backend\requirements.txt"
+    } else {
+        Write-Host "  backend requirements are up to date." -ForegroundColor Green
+    }
+} else {
+    Write-Host "  venv not found - run.ps1 will install it on start." -ForegroundColor DarkGray
+}
+
+# ------------------------------------- step 3: frontend build freshness ----
+Write-Host ""
+Write-Host "Step 3: checking the frontend build ..."
 Update-FrontendBuild -RepoRoot $RepoRoot
 
-# ------------------------------------------------- step 3: start ----------
+# ------------------------------------------------- step 4: start ----------
 if ($Start) {
     Write-Host ""
-    Write-Host "Step 3: freeing port $Port and starting the app ..."
+    Write-Host "Step 4: freeing port $Port and starting the app ..."
     Remove-PortOwner -Port $Port
     & (Join-Path $PSScriptRoot "run.ps1") -Port $Port
 } else {

@@ -65,6 +65,20 @@ class UserProfile(Base):
     last_seen_at = Column(DateTime(timezone=True), default=utcnow)
 
 
+class RoleAvatar(Base):
+    """تصویر هر نقش — جدول role_avatars (مهاجرت ۰۰۵). روی دیتابیس موجود
+    دست نمی‌زند و در نصب‌های تازه به‌صورت خودکار ساخته می‌شود."""
+
+    __tablename__ = "role_avatars"
+
+    id = Column(Integer, primary_key=True)
+    role_key = Column(String(64), unique=True, nullable=False, index=True)
+    role_name_fa = Column(String(100), nullable=False)
+    team = Column(String(20), nullable=False)
+    scenario_tag = Column(String(40), nullable=False)
+    avatar_url = Column(String(500), nullable=False)
+
+
 class Friendship(Base):
     __tablename__ = "friendships"
 

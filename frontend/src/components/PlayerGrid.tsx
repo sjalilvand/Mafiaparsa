@@ -33,7 +33,19 @@ export default function PlayerGrid({ players, selectable, selectedGpId, onSelect
             ].join(' ')}
             onClick={() => selectable && p.alive && onSelect?.(p)}
           >
-            <div className="avatar">{p.seat}</div>
+            <div className="avatar" style={{ position: 'relative', overflow: 'hidden' }}>
+              {p.seat}
+              {p.avatar_url && (
+                <img
+                  src={p.avatar_url}
+                  alt={p.username ?? ''}
+                  style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover' }}
+                  onError={(e) => {
+                    (e.currentTarget as HTMLImageElement).style.display = 'none'
+                  }}
+                />
+              )}
+            </div>
             <div className="p-name">{p.username}</div>
             <div className="p-seat">
               <span className={`dot ${p.connected ? 'online' : 'offline'}`} /> {p.alive ? 'زنده' : 'حذف‌شده'}
