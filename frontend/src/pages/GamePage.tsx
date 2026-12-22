@@ -6,7 +6,8 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { api, apiVoid } from '../api'
 import { useAuth } from '../state'
-import { useRoomSocket } from '../ws'
+import { useRoomSocket, type SocketStatus } from '../ws'
+import { WsBanner } from '../components/WsBanner'
 import { useVoice } from '../voice'
 import RoleCard from '../components/RoleCard'
 import PlayerGrid from '../components/PlayerGrid'
@@ -52,6 +53,7 @@ export default function GamePage() {
   const { user } = useAuth()
   const gid = Number(gameId)
   const [state, setState] = useState<GameState | null>(null)
+  const [wsStatus, setWsStatus] = useState<SocketStatus>('connecting')
   const [seconds, setSeconds] = useState(0)
   const [selectedGp, setSelectedGp] = useState<number | null>(null)
   const [showRole, setShowRole] = useState(false)
@@ -138,7 +140,7 @@ export default function GamePage() {
     } else if (event === 'chat.message') {
       window.dispatchEvent(new CustomEvent('mafia-chat', { detail: data }))
     }
-  })
+  }, setWsStatus)
 
   if (!state) return <div className="empty">{error || 'در حال بارگذاری…'}</div>
   const phase = PHASE_LABEL[state.phase] ?? { title: state.phase, cls: '' }
@@ -296,6 +298,7 @@ export default function GamePage() {
 
   return (
     <>
+      <WsBanner status={wsStatus} />
       <div className={`phase-banner ${phase.cls}`}>
         <div className="phase-title">{phase.title} — دور {faNum(state.round)}</div>
         <div className="timer-line">{faNum(Math.floor(seconds / 60))}:{faNum(seconds % 60).padStart(2, '۰')}</div>

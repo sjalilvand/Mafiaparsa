@@ -5,9 +5,17 @@ import { getToken, wsBase } from './api'
 
 type EventHandler = (event: string, data: Record<string, unknown>) => void
 
-export function useRoomSocket(roomId: number | null, onEvent: EventHandler): void {
+export type SocketStatus = 'connecting' | 'open' | 'reconnecting' | 'failed'
+
+export function useRoomSocket(
+  roomId: number | null,
+  onEvent: EventHandler,
+  onStatus?: (status: SocketStatus) => void,
+): void {
   const handlerRef = useRef(onEvent)
   handlerRef.current = onEvent
+  const statusRef = useRef(onStatus | undefined)
+  statusRef.current = onStatus
   const wsRef = useRef<WebSocket | null>(null)
 
   useEffect(() => {
@@ -18,10 +26,12 @@ export function useRoomSocket(roomId: number | null, onEvent: EventHandler): voi
 
     const connect = () => {
       const token = getToken() ?? ''
+      statusRef.current?.(retry === 0 ? 'connecting' : 'reconnecting')
       const ws = new WebSocket(`${wsBase()}/ws/room/${roomId}?token=${token}`)
       wsRef.current = ws
       ws.onopen = () => {
         retry = 0
+        statusRef.current?.('open')
       }
       ws.onmessage = (ev) => {
         try {
@@ -32,8 +42,13 @@ export function useRoomSocket(roomId: number | null, onEvent: EventHandler): voi
         }
       }
       ws.onclose = () => {
-        if (closed || retry > 10) return
+        if (closed) return
+        if (retry > 10) {
+          statusRef.current?.('failed')
+          return
+        }
         retry += 1
+        statusRef.current?.('reconnecting')
         timer = window.setTimeout(connect, 1000 * Math.min(retry, 5))
       }
       ws.onerror = () => ws.close()

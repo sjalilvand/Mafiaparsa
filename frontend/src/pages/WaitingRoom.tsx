@@ -4,7 +4,8 @@ import { useCallback, useEffect, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { api } from '../api'
 import { useAuth } from '../state'
-import { useRoomSocket } from '../ws'
+import { useRoomSocket, type SocketStatus } from '../ws'
+import { WsBanner } from '../components/WsBanner'
 
 interface RoomMember {
   user_id: number
@@ -50,6 +51,7 @@ export default function WaitingRoom() {
   const [error, setError] = useState('')
   const [copied, setCopied] = useState(false)
   const [busy, setBusy] = useState(false)
+  const [wsStatus, setWsStatus] = useState<SocketStatus>('connecting')
 
   const loadRoom = useCallback(async () => {
     if (!roomValid) {
@@ -82,7 +84,7 @@ export default function WaitingRoom() {
     ) {
       void loadRoom()
     }
-  })
+  }, setWsStatus)
 
   if (!room) {
     return (
@@ -252,6 +254,7 @@ export default function WaitingRoom() {
 
   return (
     <div dir="rtl" style={{ maxWidth: 1080, margin: '28px auto', padding: '0 18px 48px', color: '#f4f4f5' }}>
+      <WsBanner status={wsStatus} />
       {/* هدر کامل مشخصات اتاق */}
       <div
         style={{

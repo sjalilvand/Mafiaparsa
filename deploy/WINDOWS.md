@@ -82,3 +82,42 @@ flutter build apk --release --dart-define=MAFIA_BASE_URL=http://<IP-سرور>:80
 ```
 
 (نیازمند نصب Flutter SDK — جزئیات در `mobile\README.md`)
+
+## ۷) دامنه عمومی و WebSocket (مهم!)
+
+بازی به‌صورت زنده از طریق **WebSocket** (`/ws/room/{id}`) کار می‌کند. اگر HTTP از دامنه باز می‌شود ولی
+بعد از «شروع بازی» صفحه ثابت می‌ماند یا بنر قرمز «اتصال زنده برقرار نشد» می‌بینید، یعنی پروکسیِ دامنه
+WebSocket را عبور نمی‌دهد.
+
+**تشخیص در ۳۰ ثانیه:** در مرورگر `F12` → تب `Console` → وارد اتاق شوید.
+اگر خطی مثل `WebSocket connection to 'wss://mafia.roseddoctor.ir/ws/room/...' failed` دیدید، همان است.
+همچنین در لاگ سرور (`logs\uvicorn.log`) نباید خط `WebSocket /ws/room/...` دیده شود.
+
+**راه‌حل‌ها به ترتیب سادگی:**
+
+۱. **بدون پروکسی (ساده‌ترین و مطمئن‌ترین):** قاعده فایروال بخش ۳ را اعمال کنید و بازیکن‌ها با آدرس مستقیم
+`http://<IP-سرور>:8030` وارد شوند — WebSocket هم مستقیم کار می‌کند.
+
+۲. **پروکسی nginx:** در بلوک `server` یا `location` این چهار خط حیاتی است:
+
+```nginx
+location / {
+    proxy_pass http://127.0.0.1:8030;
+    proxy_http_version 1.1;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection "upgrade";
+    proxy_set_header Host $host;
+    proxy_read_timeout 3600s;
+}
+```
+
+۳. **IIS روی ویندوز:** اول قابلیت WebSocket را فعال کنید:
+`Server Manager → Add Roles and Features → Web Server (IIS) → Application Development → WebSocket Protocol`
+سپس با نصب **URL Rewrite + Application Request Routing (ARR)** قانون Reverse Proxy به `127.0.0.1:8030` بسازید.
+
+۴. **Cloudflare:** WebSocket به‌صورت پیش‌فرض عبور می‌کند؛ در پنل، `Network → WebSockets` باید On باشد
+و ابر دامنه نارنجی (Proxied) باشد.
+
+**بعد از اصلاح:** لاگ uvicorn باید موقع ورود به اتاق خط `INFO: ... "WebSocket /ws/room/..."` را نشان دهد —
+این یعنی اتصال زنده درست شد و شروع بازی روی دامنه هم کار می‌کند.
+
