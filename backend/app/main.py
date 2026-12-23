@@ -1,4 +1,3 @@
-from app.routers import role_avatars
 """FastAPI application assembly.
 
 - REST routers (auth, users, rooms, scenarios, games, chat, ranking, admin)
@@ -36,6 +35,7 @@ from app.scenarios.router import router as scenarios_router
 from app.seed import seed_all
 from app.users.router import router as users_router
 from app.routers.shop import router as shop_router
+from app.routers import role_avatars
 from app.routers.voice import router as voice_router
 from app.ranking.tournaments import router as tournaments_router
 
@@ -148,6 +148,9 @@ app.mount("/avatars/uploads", StaticFiles(directory=UPLOADS_DIR), name="avatars-
 
 
 # ------------------------------------------------- frontend static (SPA) --
+from app.routers import app_download
+app.include_router(app_download.router)
+
 if (FRONTEND_DIST / "assets").exists():
     app.mount("/assets", StaticFiles(directory=FRONTEND_DIST / "assets"), name="assets")
 
@@ -157,5 +160,3 @@ if (FRONTEND_DIST / "assets").exists():
         if full_path and candidate.is_file():
             return FileResponse(candidate)
         return FileResponse(FRONTEND_DIST / "index.html")
-
-

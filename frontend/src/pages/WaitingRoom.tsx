@@ -39,6 +39,13 @@ interface RoomDetail {
   moderator_user_id?: number | null
 }
 
+const extractGameId = (payload: unknown): number | null => {
+  if (!payload || typeof payload !== 'object') return null
+  const p = payload as { game_id?: unknown; id?: unknown; game?: { id?: unknown } }
+  const candidate = Number(p.game_id ?? p.id ?? p.game?.id)
+  return Number.isInteger(candidate) && candidate > 0 ? candidate : null
+}
+
 export default function WaitingRoom() {
   const { id } = useParams()
   const navigate = useNavigate()
@@ -72,8 +79,9 @@ export default function WaitingRoom() {
   }, [loadRoom])
 
   useRoomSocket(roomValid && room ? roomIdNum : null, (event, data) => {
-    if (event === 'game.started' && data?.game_id) {
-      navigate(`/games/${data.game_id}`)
+    if (event === 'game.started') {
+      const nextId = extractGameId(data)
+      if (nextId) navigate(`/games/${nextId}`)
     } else if (
       event === 'room.player_joined' ||
       event === 'room.player_left' ||
@@ -131,10 +139,9 @@ export default function WaitingRoom() {
     setBusy(true)
     setError('')
     try {
-      const res = await api<{ game_id: number }>(`/api/rooms/${roomIdNum}/start`, { method: 'POST' })
-      if (res?.game_id) {
-        navigate(`/games/${res.game_id}`)
-      }
+      const res = await api<Record<string, unknown>>(`/api/rooms/${roomIdNum}/start`, { method: 'POST' })
+      const nextId = extractGameId(res)
+      if (nextId) navigate(`/games/${nextId}`)
     } catch (e) {
       setError((e as Error).message)
       await loadRoom()

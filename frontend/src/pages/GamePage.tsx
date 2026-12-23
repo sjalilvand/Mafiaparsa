@@ -48,10 +48,11 @@ function faNum(n: number): string {
 }
 
 export default function GamePage() {
-  const { gameId } = useParams()
+  const { id } = useParams()
   const navigate = useNavigate()
   const { user } = useAuth()
-  const gid = Number(gameId)
+  const gid = Number(id)
+  const hasValidGameId = Number.isInteger(gid) && gid > 0
   const [state, setState] = useState<GameState | null>(null)
   const [wsStatus, setWsStatus] = useState<SocketStatus>('connecting')
   const [seconds, setSeconds] = useState(0)
@@ -70,6 +71,7 @@ export default function GamePage() {
   const voice = useVoice(state?.room_id ?? null, user?.id ?? null)
 
   const load = useCallback(() => {
+    if (!hasValidGameId) return
     api<GameState>(`/api/games/${gid}/state`)
       .then((s) => {
         setState(s)

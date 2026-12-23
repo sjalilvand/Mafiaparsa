@@ -1,3 +1,4 @@
+import DownloadPage from './pages/DownloadPage'
 import ScenariosPage from './pages/ScenariosPage'
 import React from 'react'
 // App shell: top navigation + all routes + gangster backdrop, pre-lobby gate, avatar builder & shop.
@@ -61,6 +62,7 @@ function TopBar() {
         <NavLink to="/tournaments">مسابقات</NavLink>
         <NavLink to="/friends">دوستان</NavLink>
         <NavLink to="/guide">راهنما</NavLink>
+        <NavLink to="/download">دانلود اپ</NavLink>
         <NavLink to="/scenarios">سناریوها</NavLink>
         {user?.is_admin && <NavLink to="/admin">مدیریت</NavLink>}
         {user && <NotificationBell />}
@@ -252,6 +254,8 @@ export default function App() {
           <Route path="/rooms/create" element={<RequireAuth><CreateRoom /></RequireAuth>} />
           <Route path="/create" element={<RequireAuth><CreateRoom /></RequireAuth>} />
           <Route path="/rooms/:id/wait" element={<RequireAuth><WaitingRoom /></RequireAuth>} />
+          {/* مسیر پشتیبان: لینک‌های قدیمی /room/{id} هم به اتاق انتظار برسند */}
+          <Route path="/room/:id" element={<RequireAuth><WaitingRoom /></RequireAuth>} />
           <Route path="/games/:id" element={<RequireAuth><GamePage /></RequireAuth>} />
           <Route path="/game/:id" element={<RequireAuth><GamePage /></RequireAuth>} />
           <Route path="/games/:id/result" element={<RequireAuth><ResultPage /></RequireAuth>} />
@@ -267,12 +271,12 @@ export default function App() {
           <Route path="/notifications" element={<RequireAuth><NotificationsPage /></RequireAuth>} />
           <Route path="/tournaments" element={<RequireAuth><TournamentsPage /></RequireAuth>} />
           <Route path="/history" element={<RequireAuth><HistoryPage /></RequireAuth>} />
+                  <Route path="/download" element={<DownloadPage />} />
         </Routes>
       </main>
     </div>
   )
 }
-
 
 
 
