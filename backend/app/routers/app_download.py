@@ -1,3 +1,11 @@
+"""Upload / download / QR for the mobile app package (APK).
+
+- Files live in backend/uploads/app (git-ignored; survives git operations).
+- GET /api/app-download/info  : public status + download URL
+- POST /api/app-download/upload : admin-only APK upload (version + notes)
+- GET /api/app-download/file  : the APK itself
+- GET /api/app-download/qr.png : QR image pointing at the download URL
+"""
 from datetime import datetime, timezone
 from io import BytesIO
 import json
@@ -15,12 +23,21 @@ APP_DIR = BASE_DIR / "uploads" / "app"
 META_FILE = APP_DIR / "meta.json"
 ALLOWED_EXTS = {".apk", ".aab", ".ipa", ".zip"}
 MAX_BYTES = 300 * 1024 * 1024  # 300MB
+MEDIA_TYPES = {
+    ".apk": "application/vnd.android.package-archive",
+    ".aab": "application/octet-stream",
+    ".ipa": "application/octet-stream",
+    ".zip": "application/zip",
+}
 
 
 def _load_meta() -> dict | None:
     if not META_FILE.exists():
         return None
-    return json.loads(META_FILE.read_text(encoding="utf-8"))
+    try:
+        return json.loads(META_FILE.read_text(encoding="utf-8"))
+    except (ValueError, OSError):
+        return None
 
 
 def _save_meta(data: dict) -> None:
@@ -61,11 +78,11 @@ async def upload_app_file(
     user=Depends(get_current_user),
 ):
     if getattr(user, "role", None) not in ("admin", "superuser", "moderator") and not getattr(user, "is_admin", False):
-        raise HTTPException(status_code=403, detail="??? ???? ????? ???? ?? ????? ???? ???.")
+        raise HTTPException(status_code=403, detail="فقط مدیر اجازه بارگذاری فایل اپ را دارد.")
 
     ext = Path(file.filename or "").suffix.lower()
     if ext not in ALLOWED_EXTS:
-        raise HTTPException(status_code=400, detail="???? ???? ???? (??? apk, aab, ipa, zip).")
+        raise HTTPException(status_code=400, detail="فرمت فایل مجاز نیست (فقط apk، aab، ipa، zip).")
 
     APP_DIR.mkdir(parents=True, exist_ok=True)
     safe_version = re.sub(r"[^0-9A-Za-z._-]", "_", version.strip() or "1.0.0")
@@ -79,7 +96,7 @@ async def upload_app_file(
             if total > MAX_BYTES:
                 out.close()
                 dest.unlink(missing_ok=True)
-                raise HTTPException(status_code=413, detail="??? ???? ??? ?? ?? ???? ???.")
+                raise HTTPException(status_code=413, detail="حجم فایل بیش از حد مجاز است.")
             out.write(chunk)
 
     meta = {
@@ -97,14 +114,17 @@ async def upload_app_file(
 def download_app_file():
     meta = _load_meta()
     if not meta:
-        raise HTTPException(status_code=404, detail="???? ???????? ???? ????? ???? ???.")
+        raise HTTPException(
+            status_code=404,
+            detail="هنوز فایل اپ بارگذاری نشده است. از صفحه «دانلود اپ» آپلود کنید یا fix-mobile.ps1 -Build را اجرا کنید.",
+        )
     file_path = APP_DIR / meta["stored_name"]
     if not file_path.exists():
-        raise HTTPException(status_code=404, detail="???? ?? ???? ???? ???.")
+        raise HTTPException(status_code=404, detail="فایل یافت نشد؛ دوباره بارگذاری کنید.")
     return FileResponse(
         path=file_path,
         filename=meta["filename"],
-        media_type="application/octet-stream",
+        media_type=MEDIA_TYPES.get(Path(meta["stored_name"]).suffix.lower(), "application/octet-stream"),
     )
 
 
@@ -112,11 +132,14 @@ def download_app_file():
 def get_app_qr(request: Request):
     meta = _load_meta()
     if not meta:
-        raise HTTPException(status_code=404, detail="????? ???? ???????? ?? ????? ????.")
+        raise HTTPException(status_code=404, detail="برای ساخت QR ابتدا فایل اپ را بارگذاری کنید.")
     try:
         import qrcode
     except ImportError:
-        raise HTTPException(status_code=501, detail="???? qrcode ?? ???? ?????? ??? ????.")
+        raise HTTPException(
+            status_code=501,
+            detail="کتابخانه qrcode نصب نیست. روی سرور دستور pip install -r requirements.txt را اجرا کنید.",
+        )
 
     url = _download_url(request)
     img = qrcode.make(url)

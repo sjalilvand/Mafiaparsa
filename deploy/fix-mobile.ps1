@@ -10,6 +10,8 @@
 
 param(
     [string]$BaseUrl = "http://130.185.73.157:8030",
+    [string]$AppVersion = "1.0.0",
+    [string]$Notes = "",
     [switch]$Build,
     [switch]$Run
 )
@@ -86,7 +88,29 @@ try {
         $apk = Join-Path $MobileDir "build\app\outputs\flutter-apk\app-release.apk"
         Write-Host ""
         Write-Host "APK ready: $apk" -ForegroundColor Green
-        Write-Host "Send this APK to phones and install it." -ForegroundColor Green
+
+        # ------------------------- step 6: publish into the download/QR hub --
+        Step "Step 6: publishing APK to the web download page (backend\uploads\app) ..."
+        $BackendAppDir = Join-Path $RepoRoot "backend\uploads\app"
+        New-Item -ItemType Directory -Force -Path $BackendAppDir | Out-Null
+        $safeVersion = ($AppVersion -replace '[^0-9A-Za-z._-]', '_')
+        $storedName = "mafiaparsa_v$($safeVersion).apk"
+        Copy-Item $apk -Destination (Join-Path $BackendAppDir $storedName) -Force
+        $meta = [ordered]@{
+            filename    = "MafiaParsa-$($safeVersion).apk"
+            stored_name = $storedName
+            version     = $safeVersion
+            notes       = $Notes
+            uploaded_at = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ss.ffffffZ")
+        }
+        $metaJson = ($meta | ConvertTo-Json)
+        [System.IO.File]::WriteAllText(
+            (Join-Path $BackendAppDir "meta.json"),
+            $metaJson,
+            (New-Object System.Text.UTF8Encoding($false)))
+        Write-Host "  + published as $storedName" -ForegroundColor Green
+        Write-Host "  + QR + download page: $BaseUrl/download" -ForegroundColor Green
+        Write-Host "Scan the QR there with a phone to install the app." -ForegroundColor Green
     } else {
         Step "Done. Next steps:"
         Write-Host ("  run on device : " + ".\deploy\fix-mobile.ps1 -Run") -ForegroundColor Green

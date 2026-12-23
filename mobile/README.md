@@ -13,12 +13,21 @@
 
 ```powershell
 cd C:\mafiaparsa
-.\deploy\fix-mobile.ps1 -Build                                   # بیلد APK رلیز
+.\deploy\fix-mobile.ps1 -Build                                   # بیلد APK رلیز + انتشار خودکار
 # APK خروجی: mobile\build\app\outputs\flutter-apk\app-release.apk
+# و به‌صورت خودکار در صفحه «دانلود اپ» سایت هم منتشر می‌شود:
+#   backend\uploads\app + meta.json  →  http://<server>:8030/download  (QR آماده)
 
+.\deploy\fix-mobile.ps1 -Build -AppVersion 1.0.1 -Notes "توضیح تغییرات"  # با شماره نسخه
 .\deploy\fix-mobile.ps1 -Run                                     # اجرا روی گوشی/شبیه‌ساز
 .\deploy\fix-mobile.ps1 -BaseUrl http://192.168.1.10:8030 -Build # آدرس دلخواه سرور
 ```
+
+## QR و صفحه دانلود
+
+- منوی سایت **«دانلود اپ»** صفحه‌ای با **QR Code** دارد؛ با اسکن با گوشی مستقیم به فایل APK می‌رسید.
+- هر بار `fix-mobile.ps1 -Build` اجرا کنید، APK جدید خودکار در همان صفحه منتشر و QR به‌روز می‌شود.
+- بارگذاری دستی APK هم از همان صفحه برای مدیر امکان‌پذیر است (فایل در `backend\uploads\app` ذخیره می‌شود و با git پاک نمی‌شود).
 
 ## چرا در موبایل خطا می‌داد؟
 

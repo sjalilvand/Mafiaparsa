@@ -35,7 +35,7 @@ class MafiaParsaApp extends StatelessWidget {
             surface: Color(0xFF171419),
           ),
           scaffoldBackgroundColor: const Color(0xFF0E0C10),
-          fontFamily: 'Vazirmatn',
+          // فونت پکیج‌نشده را حذف کردیم؛ فارسی با فونت سیستمی (Noto) رندر می‌شود.
         ),
         builder: (context, child) => Directionality(
           textDirection: TextDirection.rtl,

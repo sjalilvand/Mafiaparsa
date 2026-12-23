@@ -65,8 +65,9 @@ class _LoginScreenState extends State<LoginScreen> {
                 onPressed: _busy ? null : () async {
                   setState(() => _busy = true);
                   if (!_otpSent) {
-                    await auth.login(_phone.text.trim());
-                    setState(() => _otpSent = true);
+                    final sent = await auth.login(_phone.text.trim());
+                    // فقط اگر درخواست کد موفق بود به مرحله کد برویم.
+                    setState(() => _otpSent = sent);
                   } else {
                     final ok = await auth.verify(_phone.text.trim(), _code.text.trim());
                     if (ok && context.mounted) {

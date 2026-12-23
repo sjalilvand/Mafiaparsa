@@ -17,6 +17,22 @@ class RoomScreen extends StatefulWidget {
   State<RoomScreen> createState() => _RoomScreenState();
 }
 
+/// استخراج امن شناسه بازی از پیام game.started (با هر شکل payload کار می‌کند).
+int? extractGameId(Object? payload) {
+  if (payload is! Map) return null;
+  for (final key in const ['game_id', 'id']) {
+    final v = payload[key];
+    if (v is int && v > 0) return v;
+    if (v is String) {
+      final n = int.tryParse(v);
+      if (n != null && n > 0) return n;
+    }
+  }
+  final game = payload['game'];
+  if (game is Map) return extractGameId(game);
+  return null;
+}
+
 class _RoomScreenState extends State<RoomScreen> {
   Map<String, dynamic>? _room;
   final _socket = RoomSocketService();
@@ -31,8 +47,10 @@ class _RoomScreenState extends State<RoomScreen> {
     _sub = _socket.events.listen((event) {
       final name = event['event'];
       if (name == 'game.started') {
-        Navigator.of(context).pushReplacementNamed('/game',
-            arguments: (event['data'] as Map<String, dynamic>)['game_id']);
+        final gameId = extractGameId(event['data']);
+        if (gameId != null && mounted) {
+          Navigator.of(context).pushReplacementNamed('/game', arguments: gameId);
+        }
       } else if (name.toString().startsWith('room.')) {
         _load();
       }
