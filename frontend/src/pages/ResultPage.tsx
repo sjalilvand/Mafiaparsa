@@ -16,13 +16,24 @@ export default function ResultPage() {
   const { gameId } = useParams()
   const [state, setState] = useState<GameState | null>(null)
   const [error, setError] = useState('')
+  const gid = Number(gameId)
+  const valid = Number.isInteger(gid) && gid > 0
 
   useEffect(() => {
-    api<GameState>(`/api/games/${gameId}/state`)
+    if (!valid) return
+    api<GameState>(`/api/games/${gid}/state`)
       .then(setState)
       .catch((e) => setError((e as Error).message))
-  }, [gameId])
+  }, [gid, valid])
 
+  if (!valid) {
+    return (
+      <div className="empty">
+        <p>شناسه بازی نامعتبر است.</p>
+        <Link className="btn primary" to="/lobby">بازگشت به لابی</Link>
+      </div>
+    )
+  }
   if (!state) return <div className="empty">{error || 'در حال بارگذاری…'}</div>
 
   return (

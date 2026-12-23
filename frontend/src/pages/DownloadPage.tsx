@@ -110,11 +110,36 @@ export default function DownloadPage() {
             </div>
           </>
         ) : (
-          <p>
-            هنوز فایلی برای دانلود بارگذاری نشده است. با اجرای
-            <code style={{ margin: '0 6px' }}>.\deploy\fix-mobile.ps1 -Build</code>
-            روی سرور، APK ساخته و به‌طور خودکار در همین صفحه منتشر می‌شود.
-          </p>
+          <>
+            <p>
+              هنوز فایل APK منتشر نشده است؛ اما <b>QR زیر همین حالا کار می‌کند</b>: با گوشی اسکن کنید تا
+              <b> نسخه مرورگر</b> بازی باز شود (بدون نیاز به نصب).
+            </p>
+            <div style={{ marginTop: 8 }}>
+              {qrBroken ? (
+                <div className="alert error">
+                  ساخت QR روی سرور ناموفق بود؛ روی سرور «pip install -r requirements.txt» را اجرا کنید.
+                </div>
+              ) : (
+                <img
+                  src={`/api/app-download/qr.png?t=${qrNonce}`}
+                  alt="QR نسخه مرورگر موبایل"
+                  width={200}
+                  height={200}
+                  onError={() => setQrBroken(true)}
+                />
+              )}
+            </div>
+            <p style={{ color: '#9ca3af', fontSize: 13, marginTop: 12 }}>
+              برای انتشار فایل APK دو راه دارید:
+              <br />
+              ۱) روی سرور با Flutter:
+              <code style={{ margin: '0 6px' }}>.\deploy\fix-mobile.ps1 -Build</code>
+              — خودکار در همین صفحه منتشر می‌شود.
+              <br />
+              ۲) فایل APK آماده را از فرم «بارگذاری نسخه جدید موبایل» در پایین همین صفحه آپلود کنید.
+            </p>
+          </>
         )}
       </div>
 

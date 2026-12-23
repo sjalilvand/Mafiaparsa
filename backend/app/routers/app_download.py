@@ -130,9 +130,13 @@ def download_app_file():
 
 @router.get("/qr.png")
 def get_app_qr(request: Request):
+    # اگر APK منتشر شده باشد QR به فایل می‌رسد؛ در غیر این صورت به خود سایت
+    # (نسخه مرورگر موبایل) — پس QR این صفحه هیچ‌وقت خالی نمی‌ماند.
     meta = _load_meta()
-    if not meta:
-        raise HTTPException(status_code=404, detail="برای ساخت QR ابتدا فایل اپ را بارگذاری کنید.")
+    if meta and (APP_DIR / meta["stored_name"]).exists():
+        url = _download_url(request)
+    else:
+        url = str(request.base_url).rstrip("/")
     try:
         import qrcode
     except ImportError:
@@ -141,7 +145,6 @@ def get_app_qr(request: Request):
             detail="کتابخانه qrcode نصب نیست. روی سرور دستور pip install -r requirements.txt را اجرا کنید.",
         )
 
-    url = _download_url(request)
     img = qrcode.make(url)
     buf = BytesIO()
     img.save(buf, format="PNG")

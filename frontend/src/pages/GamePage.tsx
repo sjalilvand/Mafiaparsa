@@ -3,7 +3,7 @@ import { GameStageOverlay } from '../components/GameStageOverlay'
 // chat, voice (WebRTC) and narrator controls.
 
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { useNavigate, useParams } from 'react-router-dom'
+import { Link, useNavigate, useParams } from 'react-router-dom'
 import { api, apiVoid } from '../api'
 import { useAuth } from '../state'
 import { useRoomSocket, type SocketStatus } from '../ws'
@@ -144,6 +144,15 @@ export default function GamePage() {
     }
   }, setWsStatus)
 
+  // شناسه نامعتبر (مثل NaN از تب‌های قدیمی): هیچ درخواستی زده نشود و پیام واضح نمایش داده شود.
+  if (!hasValidGameId) {
+    return (
+      <div className="empty">
+        <p>این صفحه به یک بازی مشخص وصل نیست (شناسه نامعتبر).</p>
+        <Link className="btn primary" to="/lobby">بازگشت به لابی</Link>
+      </div>
+    )
+  }
   if (!state) return <div className="empty">{error || 'در حال بارگذاری…'}</div>
   const phase = PHASE_LABEL[state.phase] ?? { title: state.phase, cls: '' }
   const me = state.players.find((p) => p.user_id === user?.id)
