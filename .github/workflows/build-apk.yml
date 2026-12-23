@@ -1,0 +1,95 @@
+name: Build APK
+
+# می‌سازد APK موبایل را بدون نیاز به Flutter/Android SDK روی سرور شما.
+# خروجی: artifact به نام mafiaparsa-apk + ریسز دائمی به نام apk-latest
+# اجرای دستی: تب Actions → Build APK → Run workflow (می‌توانید آدرس سرور را عوض کنید)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'mobile/**'
+      - '.github/workflows/build-apk.yml'
+  workflow_dispatch:
+    inputs:
+      base_url:
+        description: 'MAFIA_BASE_URL (server address baked into the app)'
+        default: 'http://130.185.73.157:8030'
+        required: false
+      version:
+        description: 'Version label for the APK filename'
+        default: '1.0.0'
+        required: false
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.27.4'
+          channel: stable
+          cache: true
+
+      - name: Generate Android platform
+        working-directory: mobile
+        run: flutter create . --platforms=android
+
+      - name: Patch AndroidManifest (INTERNET + cleartext http + label)
+        run: |
+          python3 - <<'PYEOF'
+          import pathlib
+          p = pathlib.Path('mobile/android/app/src/main/AndroidManifest.xml')
+          s = p.read_text()
+          if 'android.permission.INTERNET' not in s:
+              s = s.replace('<application',
+                            '    <uses-permission android:name="android.permission.INTERNET" />\n    <application', 1)
+          if 'usesCleartextTraffic' not in s:
+              s = s.replace('<application',
+                            '<application\n        android:usesCleartextTraffic="true"', 1)
+          s = s.replace('android:label="mafiaparsa"', 'android:label="MafiaParsa"')
+          p.write_text(s)
+          print('manifest patched OK')
+          PYEOF
+
+      - name: Build release APK
+        working-directory: mobile
+        env:
+          BASE_URL: ${{ github.event.inputs.base_url || 'http://130.185.73.157:8030' }}
+          VERSION: ${{ github.event.inputs.version || '1.0.0' }}
+        run: |
+          flutter pub get
+          flutter build apk --release --dart-define=MAFIA_BASE_URL=$BASE_URL
+          cp build/app/outputs/flutter-apk/app-release.apk "../MafiaParsa-$VERSION.apk"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: mafiaparsa-apk
+          path: MafiaParsa-*.apk
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Publish release apk-latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ github.event.inputs.version || '1.0.0' }}
+          BASE_URL: ${{ github.event.inputs.base_url || 'http://130.185.73.157:8030' }}
+        run: |
+          gh release delete apk-latest --yes --cleanup-tag || true
+          gh release create apk-latest "MafiaParsa-$VERSION.apk" \
+            --title "MafiaParsa mobile APK ($VERSION)" \
+            --notes "Auto-built by GitHub Actions. Server baked in: $BASE_URL . Install on Android (allow install from unknown sources)." || \
+          gh release upload apk-latest "MafiaParsa-$VERSION.apk" --clobber
