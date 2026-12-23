@@ -31,10 +31,14 @@ class _GameScreenState extends State<GameScreen> {
     if (_state == null) {
       final args = ModalRoute.of(context)?.settings.arguments;
       if (args is int) {
-        ApiClient.get('/games/$args/state').then(_apply).catchError((e) {
-          setState(() => _error = e.toString());
-          return <String, dynamic>{};
-        });
+        () async {
+          try {
+            final s = await ApiClient.get('/games/$args/state') as Map<String, dynamic>;
+            _apply(s);
+          } catch (e) {
+            if (mounted) setState(() => _error = e.toString());
+          }
+        }();
         // NOTE: the room socket needs room_id (not game_id) — connected in _apply.
       }
     }

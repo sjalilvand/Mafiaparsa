@@ -83,7 +83,7 @@ class ApiClient {
     return jsonDecode(utf8.decode(res.bodyBytes));
   }
 
-  static Never _check(http.Response res) {
+  static void _check(http.Response res) {
     if (res.statusCode >= 400) {
       throw Exception('HTTP ${res.statusCode}: ${utf8.decode(res.bodyBytes)}');
     }
