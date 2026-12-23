@@ -33,3 +33,4 @@ mobile/build/
 
 mafia_main.bundle
 *.bak_*
+.venv-test/
