@@ -7,25 +7,38 @@
 1. نصب Flutter SDK: https://docs.flutter.dev/get-started/install/windows
 2. `flutter doctor` باید بدون خطای Android toolchain باشد (Android Studio / SDK).
 
-## اجرا و بیلد APK (اسکریپت آماده — توصیه‌شده)
+## ساخت APK — دو راه
 
-اسکریپت `deploy\fix-mobile.ps1` همه کارها را انجام می‌دهد: ساخت پلتفرم اندروید، افزودن مجوز `INTERNET`، فعال‌سازی ترافیک `http://` (cleartext) و بیلد:
+### راه ۱: GitHub Actions (بدون نصب هیچ‌چیز روی سرور — توصیه‌شده)
+وورک‌فلو `.github/workflows/build-apk.yml` با هر پوشی که `mobile/` را تغییر دهد، APK رلیز را می‌سازد و:
 
+- به‌عنوان artifact با نام `mafiaparsa-apk` و در **ریلیز دائمی `apk-latest`** منتشر می‌کند.
+- آدرس سرور از ورودی `base_url` (پیش‌فرض `http://130.185.73.157:8030`) داخل APK پخته می‌شود.
+- اجرای دستی: تب **Actions → Build APK → Run workflow** (نسخه و آدرس سرور قابل تغییر).
+
+بعد از بیلد: فایل APK را دانلود کنید و از صفحه **«دانلود اپ»** سایت (فرم آپلود مدیر) منتشر کنید تا QR به آن اشاره کند.
+
+### راه ۲: بیلد روی خود سرور (نیاز به SDK)
 ```powershell
 cd C:\mafiaparsa
-.\deploy\fix-mobile.ps1 -Build                                   # بیلد APK رلیز + انتشار خودکار
-# APK خروجی: mobile\build\app\outputs\flutter-apk\app-release.apk
-# و به‌صورت خودکار در صفحه «دانلود اپ» سایت هم منتشر می‌شود:
-#   backend\uploads\app + meta.json  →  http://<server>:8030/download  (QR آماده)
+.\deploy\fix-mobile.ps1 -InstallPrereqs          # یک‌بار: نصب خودکار Flutter 3.27.4 + JDK17 + Android SDK (~4GB)
+.\deploy\fix-mobile.ps1 -Build                   # بیلد + انتشار خودکار در صفحه دانلود/QR
+.\deploy\fix-mobile.ps1 -InstallPrereqs -GradleMirror -Build   # اگر دانلود Gradle گیر کرد (میرور)
+```
+- اگر دانلود Flutter از گوگل گیر کرد، اسکریپت خودکار از میرور `flutter-io.cn` می‌گیرد و پاب‌پک‌ها هم میرور می‌شوند.
+- APK خروجی: `mobile\build\app\outputs\flutter-apk\app-release.apk` و همچنین `backend\uploads\app` + meta.json.
 
-.\deploy\fix-mobile.ps1 -Build -AppVersion 1.0.1 -Notes "توضیح تغییرات"  # با شماره نسخه
+## اجرا و بیلد سریع (خلاصه)
+
+```powershell
 .\deploy\fix-mobile.ps1 -Run                                     # اجرا روی گوشی/شبیه‌ساز
+.\deploy\fix-mobile.ps1 -Build -AppVersion 1.0.1 -Notes "توضیح تغییرات"  # با شماره نسخه
 .\deploy\fix-mobile.ps1 -BaseUrl http://192.168.1.10:8030 -Build # آدرس دلخواه سرور
 ```
 
 ## QR و صفحه دانلود
 
-- منوی سایت **«دانلود اپ»** صفحه‌ای با **QR Code** دارد؛ با اسکن با گوشی مستقیم به فایل APK می‌رسید.
+- منوی سایت **«دانلود اپ»** صفحه‌ای با **QR Code** دارد؛ تا وقتی APK منتشر نشده، QR به **نسخه مرورگر موبایل** اشاره می‌کند و بعد از انتشار به خود APK می‌رسد.
 - هر بار `fix-mobile.ps1 -Build` اجرا کنید، APK جدید خودکار در همان صفحه منتشر و QR به‌روز می‌شود.
 - بارگذاری دستی APK هم از همان صفحه برای مدیر امکان‌پذیر است (فایل در `backend\uploads\app` ذخیره می‌شود و با git پاک نمی‌شود).
 
