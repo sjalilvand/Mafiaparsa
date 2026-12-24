@@ -59,6 +59,7 @@ function Format-TaskResult([object]$code) {
     $hex = ("{0:X}" -f $code)
     switch ($hex) {
         "0"        { "OK (0x0)" }
+        "1"        { "leftover error from a previous run - benign if the state above is Running" }
         "41301"    { "running (0x41301)" }
         "800710E0" { "benign - the 5-min trigger found a watchdog already running (0x800710E0)" }
         default    { ("0x{0} - check logs\resident.log" -f $hex) }
@@ -216,6 +217,11 @@ if ($Status) {
         Write-Host ("Server   : UP   http://localhost:{0}" -f $Port) -ForegroundColor Green
     } else {
         Write-Host "Server   : DOWN - the watchdog will restart it automatically within a minute." -ForegroundColor Red
+        $srvLog = Join-Path $RepoRoot "logs\server.log"
+        if (Test-Path $srvLog) {
+            Write-Host "--- last lines of logs\server.log (why it fails) ---" -ForegroundColor DarkGray
+            Get-Content $srvLog -Tail 10 | ForEach-Object { Write-Host $_ -ForegroundColor DarkGray }
+        }
     }
     Write-Host "Logs     : logs\resident.log (events) + logs\server.log (uvicorn output)"
     exit 0

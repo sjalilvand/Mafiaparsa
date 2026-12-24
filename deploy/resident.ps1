@@ -41,6 +41,11 @@ function Rotate([string]$path, [int]$maxMb) {
     } catch { }
 }
 
+function Quote-Path([string]$s) {
+    if ($s -like "* *") { return "`"$s`"" }
+    return $s
+}
+
 function Get-Python {
     # 1) absolute path recorded at install time (needed because the SYSTEM
     #    account may have a different PATH than the user)
@@ -91,7 +96,13 @@ function Start-Server {
     }
     Rotate $ServerLog 10
     if ($env:OTP_DEV_MODE -ne "false") { $env:OTP_DEV_MODE = "true" }  # same default as run.ps1
-    $cmd = "/c `"$py`" -m uvicorn app.main:app --host 0.0.0.0 --port $Port >> `"$ServerLog`" 2>&1"
+    # cmd /c quoting: with no spaces NO quotes at all; with spaces an extra
+    # outer pair so cmd preserves the inner ones (same fix as mafia-proxy.ps1 -
+    # without it cmd strips the first+last quote and the command breaks)
+    $line = ("{0} -m uvicorn app.main:app --host 0.0.0.0 --port {1} >> {2} 2>&1" -f
+        (Quote-Path $py), $Port, (Quote-Path $ServerLog))
+    if (($py -like "* *") -or ($ServerLog -like "* *")) { $line = "`"$line`"" }
+    $cmd = "/c $line"
     try {
         Start-Process -FilePath $env:ComSpec -ArgumentList $cmd -WorkingDirectory $backend -WindowStyle Hidden | Out-Null
         Write-Log ("server started on port {0} (python: {1})" -f $Port, $py)
@@ -99,6 +110,15 @@ function Start-Server {
     } catch {
         Write-Log ("ERROR starting server: {0}" -f $_.Exception.Message)
         return $false
+    }
+}
+
+function Add-ServerLogTail {
+    # copy the tail of server.log into resident.log: the watchdog has no
+    # console, so without this the start failure reason stays invisible
+    if (Test-Path $ServerLog) {
+        Write-Log "--- last lines of logs\server.log (why the server fails) ---"
+        Get-Content $ServerLog -Tail 15 | ForEach-Object { Write-Log $_ }
     }
 }
 
@@ -126,4 +146,5 @@ while ($true) {
     [void](Start-Server)
     $fails = 0
     Start-Sleep -Seconds 12   # warm-up before the next probe cycle
+    if (-not (Probe)) { Add-ServerLogTail }
 }
