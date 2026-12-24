@@ -147,4 +147,34 @@ cd C:\mafiaparsa
 - برای آپدیت کد: سرور را `-Stop` کنید، فایل‌های جدید را بریزید، `fix-server.ps1` اجرا کنید و بعد `-Start`؛
   یا ساده‌تر: بعد از آپدیت فقط `mafia-service.ps1 -Restart`.
 
+## دامنه و HTTPS (mafia.rosedoctor.ir)
+
+HTTPS با **Caddy** انجام می‌شود: یک پروکسی کوچک که گواهی Let's Encrypt را خودکار می‌سازد و تمدید می‌کند
+و ترافیک (از جمله WebSocket) به `127.0.0.1:8030` می‌رساند. اپ وب سراسر مسیر نسبی دارد، پس روی دامنه
+بدون هیچ تغییر کدی کار می‌کند.
+
+**مرحله ۱ — DNS (در پنل مدیریت دامنه):**
+یک رکورد A بسازید:
+
+| نوع | نام | مقدار |
+|---|---|---|
+| A | `mafia` | IP عمومی سرور (مثلاً `130.185.73.157`) |
+
+و در فایروال/پنل ارائه‌دهنده سرور، پورت‌های **80** و **443** را از اینترنت باز کنید.
+
+**مرحله ۲ — نصب پروکسی مقیم (روی سرور):**
+
+```powershell
+cd C:\mafiaparsa
+.\deploy\mafia-proxy.ps1 -Install -Domain mafia.rosedoctor.ir -TargetPort 8030
+.\deploy\mafia-proxy.ps1 -Status     # وضعیت گواهی و پروکسی
+.\deploy\mafia-proxy.ps1 -Stop / -Start / -Restart / -Uninstall
+```
+
+- `caddy.exe` خودکار دانلود می‌شود؛ اگر دانلود گیر کرد، فایل آماده را در `C:\mafiaparsa\proxy\caddy.exe` بگذارید و دوباره `-Install` بزنید.
+- تا وقتی DNS ست نشده، Caddy اجرا می‌شود ولی گواهی نمی‌گیرد و مدام تلاش می‌کند — بعد از ست شدن DNS چند دقیقه صبر کنید؛ لاگ: `logs\caddy.log`.
+- تسک `MafiaParsaProxy` مثل تسک اصلی: با بوت بالا می‌آید و هر ۵ دقیقه چک می‌شود.
+- بعد از فعال شدن HTTPS می‌توانید APK جدید را با `https://mafia.rosedoctor.ir` از تب Actions گیت‌هاب (ورودی `base_url`) دوباره بسازید.
+
+
 

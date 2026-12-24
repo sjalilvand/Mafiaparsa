@@ -55,6 +55,16 @@ if (-not ($Status) -and -not (Test-Admin)) { Invoke-Elevated }
 
 function Get-Task { Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue }
 
+function Format-TaskResult([object]$code) {
+    $hex = ("{0:X}" -f $code)
+    switch ($hex) {
+        "0"        { "OK (0x0)" }
+        "41301"    { "running (0x41301)" }
+        "800710E0" { "benign - the 5-min trigger found a watchdog already running (0x800710E0)" }
+        default    { ("0x{0} - check logs\resident.log" -f $hex) }
+    }
+}
+
 function Probe-Http([int]$p) {
     try {
         $r = Invoke-WebRequest -Uri ("http://127.0.0.1:{0}/" -f $p) -UseBasicParsing -TimeoutSec 5
@@ -112,13 +122,18 @@ if ($Install) {
 
     # hand over from the current console server to the watchdog right now
     Start-ScheduledTask -TaskName $TaskName
-    Write-Host "Started. Waiting for the first health check (about 20s) ..." -ForegroundColor DarkGray
-    Start-Sleep -Seconds 20
-    if (Probe-Http $Port) {
+    Write-Host "Started. Waiting for the first health check (up to 60s) ..." -ForegroundColor DarkGray
+    $up = $false
+    for ($i = 0; $i -lt 12; $i++) {
+        Start-Sleep -Seconds 5
+        if (Probe-Http $Port) { $up = $true; break }
+    }
+    if ($up) {
         Write-Host ("OK: http://localhost:{0} is up and STAYS up (resident mode)." -f $Port) -ForegroundColor Green
         Write-Host "You can close this window and every other console - the server keeps running." -ForegroundColor Green
     } else {
-        Write-Host "Server is still warming up - check logs\resident.log and logs\server.log." -ForegroundColor Yellow
+        Write-Host "Server did not answer within 60s - check logs\resident.log and logs\server.log." -ForegroundColor Yellow
+        Write-Host "The watchdog keeps retrying automatically." -ForegroundColor Yellow
     }
     Write-Host "Status anytime:  .\deploy\mafia-service.ps1 -Status"
     Write-Host "Stop temporarily: .\deploy\mafia-service.ps1 -Stop   |  remove from boot: -Uninstall"
@@ -136,6 +151,8 @@ if ($Uninstall) {
     Start-Sleep -Seconds 2
     Stop-ServerProcesses $Port
     Write-Host ("Server on port {0} stopped." -f $Port) -ForegroundColor Green
+    Write-Host "WARNING: the site is now DOWN and boot auto-start is off." -ForegroundColor Yellow
+    Write-Host ("To bring it back:  .\deploy\mafia-service.ps1 -Install -Port {0}" -f $Port)
     exit 0
 }
 
@@ -153,9 +170,13 @@ if ($Start) {
         Start-Process powershell.exe -ArgumentList "-NoProfile", "-ExecutionPolicy", "Bypass",
             "-File", (Join-Path $PSScriptRoot "resident.ps1"), "-Port", $Port
     }
-    Start-Sleep -Seconds 15
-    if (Probe-Http $Port) { Write-Host ("OK: http://localhost:{0} is up." -f $Port) -ForegroundColor Green }
-    else { Write-Host "Warming up - check logs\resident.log." -ForegroundColor Yellow }
+    $up = $false
+    for ($i = 0; $i -lt 12; $i++) {
+        Start-Sleep -Seconds 5
+        if (Probe-Http $Port) { $up = $true; break }
+    }
+    if ($up) { Write-Host ("OK: http://localhost:{0} is up." -f $Port) -ForegroundColor Green }
+    else { Write-Host "Server did not answer within 60s - the watchdog keeps retrying; check logs\resident.log." -ForegroundColor Red }
     exit 0
 }
 
@@ -170,9 +191,13 @@ if ($Restart) {
         Start-Process powershell.exe -ArgumentList "-NoProfile", "-ExecutionPolicy", "Bypass",
             "-File", (Join-Path $PSScriptRoot "resident.ps1"), "-Port", $Port
     }
-    Start-Sleep -Seconds 15
-    if (Probe-Http $Port) { Write-Host ("OK: http://localhost:{0} restarted and is up." -f $Port) -ForegroundColor Green }
-    else { Write-Host "Restarting - check logs\resident.log." -ForegroundColor Yellow }
+    $up = $false
+    for ($i = 0; $i -lt 12; $i++) {
+        Start-Sleep -Seconds 5
+        if (Probe-Http $Port) { $up = $true; break }
+    }
+    if ($up) { Write-Host ("OK: http://localhost:{0} restarted and is up." -f $Port) -ForegroundColor Green }
+    else { Write-Host "Restart is taking longer - the watchdog keeps retrying; check logs\resident.log." -ForegroundColor Yellow }
     exit 0
 }
 
@@ -186,7 +211,7 @@ if ($Status) {
     }
     $info = Get-ScheduledTaskInfo -TaskName $TaskName
     Write-Host ("Task     : {0} ({1})" -f $TaskName, $t.State)
-    Write-Host ("Last run : {0}   result: 0x{1:X}" -f $info.LastRunTime, $info.LastTaskResult)
+    Write-Host ("Last run : {0}   result: {1}" -f $info.LastRunTime, (Format-TaskResult $info.LastTaskResult))
     if (Probe-Http $Port) {
         Write-Host ("Server   : UP   http://localhost:{0}" -f $Port) -ForegroundColor Green
     } else {
