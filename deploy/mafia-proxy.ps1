@@ -74,12 +74,32 @@ function Format-TaskResult([object]$code) {
     }
 }
 
-function Probe-Admin {
-    # caddy local admin API - answers as soon as Caddy is up (even without certs)
+function Test-Port([int]$p) {
+    # plain TCP connect - immune to system proxy settings and HTTP quirks
     try {
-        $r = Invoke-WebRequest -Uri "http://127.0.0.1:2019/config/" -UseBasicParsing -TimeoutSec 5
-        return ($r.StatusCode -eq 200)
+        $c = New-Object Net.Sockets.TcpClient
+        $c.Connect("127.0.0.1", $p)
+        $c.Close()
+        return $true
     } catch { return $false }
+}
+
+function Probe-Admin { return (Test-Port 2019) }
+
+function Show-CaddyLogTail {
+    if (Test-Path $CaddyLog) {
+        Write-Host "--- last lines of logs\caddy.log ---" -ForegroundColor DarkGray
+        Get-Content $CaddyLog -Tail 15 | ForEach-Object { Write-Host $_ -ForegroundColor DarkGray }
+    } else {
+        Write-Host ("log file not found: {0}" -f $CaddyLog) -ForegroundColor DarkGray
+    }
+}
+
+function Get-PublicIp {
+    foreach ($u in @("https://api.ipify.org", "http://api.ipify.org")) {
+        try { return (Invoke-RestMethod -Uri $u -TimeoutSec 10) } catch { }
+    }
+    return $null
 }
 
 function Probe-Site([string]$domain) {
@@ -89,8 +109,21 @@ function Probe-Site([string]$domain) {
     } catch { return $false }
 }
 
+function Quote-Path([string]$s) {
+    if ($s -like "* *") { return "`"$s`"" }
+    return $s
+}
+
 function Get-CaddyArgs {
-    return ("/c `"{0}`" run --config `"{1}`" --adapter caddyfile >> `"{2}`" 2>&1" -f $CaddyExe, $Caddyfile, $CaddyLog)
+    # cmd /c quote handling: with no spaces no quotes are needed at all;
+    # with spaces the whole line gets an extra outer pair of quotes so cmd
+    # preserves the inner ones (classic cmd.exe /c stripping quirk)
+    $line = ("{0} run --config {1} --adapter caddyfile >> {2} 2>&1" -f
+        (Quote-Path $CaddyExe), (Quote-Path $Caddyfile), (Quote-Path $CaddyLog))
+    if (($CaddyExe -like "* *") -or ($Caddyfile -like "* *") -or ($CaddyLog -like "* *")) {
+        $line = "`"$line`""
+    }
+    return ("/c {0}" -f $line)
 }
 
 function Ensure-Caddy {
@@ -124,6 +157,24 @@ if ($Install) {
     if (-not (Test-Path (Join-Path $RepoRoot "backend\app\main.py"))) {
         Write-Error ("backend\app\main.py not found at {0} - run this from the repository deploy folder." -f $RepoRoot)
     }
+
+    # stop any previous task instance + stale caddy processes: they keep
+    # holding ports 80/443 so the fresh instance cannot bind (seen as
+    # "Port 80 is already used by PID ... (caddy)")
+    if (Get-Task) { Stop-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue }
+    Get-Process caddy -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+    Start-Sleep -Seconds 2
+
+    # the proxy needs the backend behind it
+    if (-not (Test-Port $TargetPort)) {
+        Write-Warning ("Backend on 127.0.0.1:{0} is NOT running - the site would show 502 through the proxy." -f $TargetPort)
+        Write-Warning ("Fix first:  .\deploy\mafia-service.ps1 -Install -Port {0}" -f $TargetPort)
+    }
+
+    # helpful for the DNS record
+    $pubIp = Get-PublicIp
+    if ($pubIp) { Write-Host ("Server public IP (use it in the DNS A record): {0}" -f $pubIp) -ForegroundColor Cyan }
+
     if (-not (Ensure-Caddy)) { exit 1 }
 
     # Caddyfile: DOMAIN -> backend ; automatic HTTPS + WebSocket pass-through
@@ -162,16 +213,17 @@ if ($Install) {
     Write-Host ("Task '{0}' installed: auto-start at boot, 5-min re-launch, runs as SYSTEM." -f $TaskName) -ForegroundColor Green
 
     Start-ScheduledTask -TaskName $TaskName
-    Write-Host "Started. Waiting for the Caddy admin API (up to 60s) ..." -ForegroundColor DarkGray
+    Write-Host "Started. Waiting for Caddy (up to 60s) ..." -ForegroundColor DarkGray
     $ok = $false
     for ($i = 0; $i -lt 12; $i++) {
         Start-Sleep -Seconds 5
-        if (Probe-Admin) { $ok = $true; break }
+        if ((Probe-Admin) -or (Test-Port 443)) { $ok = $true; break }
     }
     if ($ok) {
         Write-Host "HTTPS proxy is running (resident mode)." -ForegroundColor Green
     } else {
-        Write-Host "Caddy did not answer - check logs\caddy.log." -ForegroundColor Red
+        Write-Host "Caddy did not come up - here is why (log tail):" -ForegroundColor Red
+        Show-CaddyLogTail
     }
     if (Probe-Site $Domain) {
         Write-Host ("HTTPS OK:  https://{0}" -f $Domain) -ForegroundColor Green
@@ -211,10 +263,13 @@ if ($Start) {
     $ok = $false
     for ($i = 0; $i -lt 12; $i++) {
         Start-Sleep -Seconds 5
-        if (Probe-Admin) { $ok = $true; break }
+        if ((Probe-Admin) -or (Test-Port 443)) { $ok = $true; break }
     }
     if ($ok) { Write-Host "HTTPS proxy is running." -ForegroundColor Green }
-    else { Write-Host "Caddy did not answer within 60s - check logs\caddy.log." -ForegroundColor Red }
+    else {
+        Write-Host "Caddy did not come up within 60s - here is why (log tail):" -ForegroundColor Red
+        Show-CaddyLogTail
+    }
     exit 0
 }
 
@@ -231,10 +286,13 @@ if ($Restart) {
     $ok = $false
     for ($i = 0; $i -lt 12; $i++) {
         Start-Sleep -Seconds 5
-        if (Probe-Admin) { $ok = $true; break }
+        if ((Probe-Admin) -or (Test-Port 443)) { $ok = $true; break }
     }
     if ($ok) { Write-Host "HTTPS proxy restarted." -ForegroundColor Green }
-    else { Write-Host "Caddy did not answer within 60s - check logs\caddy.log." -ForegroundColor Red }
+    else {
+        Write-Host "Caddy did not come up within 60s - here is why (log tail):" -ForegroundColor Red
+        Show-CaddyLogTail
+    }
     exit 0
 }
 
@@ -248,10 +306,28 @@ if ($Status) {
     $info = Get-ScheduledTaskInfo -TaskName $TaskName
     Write-Host ("Task     : {0} ({1})" -f $TaskName, $t.State)
     Write-Host ("Last run : {0}   result: {1}" -f $info.LastRunTime, (Format-TaskResult $info.LastTaskResult))
-    if (Probe-Admin) { Write-Host "Proxy    : running (caddy admin API up)" -ForegroundColor Green }
+    if ((Probe-Admin) -or (Test-Port 443)) { Write-Host "Proxy    : running (caddy ports up)" -ForegroundColor Green }
     else { Write-Host "Proxy    : DOWN - the 5-min trigger will restart it automatically." -ForegroundColor Red }
     if (Probe-Site $Domain) { Write-Host ("HTTPS    : OK   https://{0}" -f $Domain) -ForegroundColor Green }
-    else { Write-Host ("HTTPS    : not ready yet - DNS/certificate pending (see hint below).") -ForegroundColor Yellow }
+    else { Write-Host ("HTTPS    : not ready yet - DNS/certificate pending.") -ForegroundColor Yellow }
+    try {
+        $dnsAddrs = @(Resolve-DnsName $Domain -Type A -ErrorAction Stop |
+            Where-Object { $_.IPAddress } |
+            Select-Object -ExpandProperty IPAddress -Unique)
+        if ($dnsAddrs.Count -gt 0) {
+            Write-Host ("DNS      : {0} -> {1}" -f $Domain, ($dnsAddrs -join ", "))
+            $pip = Get-PublicIp
+            if ($pip -and ($dnsAddrs -contains $pip)) {
+                Write-Host "DNS      : matches this server's public IP - good." -ForegroundColor Green
+            } elseif ($pip) {
+                Write-Host ("DNS      : does NOT match this server's public IP ({0}) - fix the A record." -f $pip) -ForegroundColor Yellow
+            }
+        } else {
+            Write-Host ("DNS      : no A record for {0} yet." -f $Domain) -ForegroundColor Yellow
+        }
+    } catch {
+        Write-Host ("DNS      : {0} is not resolvable yet - create the A record." -f $Domain) -ForegroundColor Yellow
+    }
     Write-Host "Logs     : logs\caddy.log"
     exit 0
 }
