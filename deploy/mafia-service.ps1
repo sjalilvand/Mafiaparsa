@@ -217,13 +217,14 @@ if ($Status) {
         Write-Host ("Server   : UP   http://localhost:{0}" -f $Port) -ForegroundColor Green
     } else {
         Write-Host "Server   : DOWN - the watchdog will restart it automatically within a minute." -ForegroundColor Red
-        $srvLog = Join-Path $RepoRoot "logs\server.log"
-        if (Test-Path $srvLog) {
-            Write-Host "--- last lines of logs\server.log (why it fails) ---" -ForegroundColor DarkGray
-            Get-Content $srvLog -Tail 10 | ForEach-Object { Write-Host $_ -ForegroundColor DarkGray }
+        foreach ($lg in @((Join-Path $RepoRoot "logs\server.err.log"), (Join-Path $RepoRoot "logs\server.log"))) {
+            if (Test-Path $lg) {
+                Write-Host ("--- last lines of logs\{0} (why it fails) ---" -f (Split-Path -Leaf $lg)) -ForegroundColor DarkGray
+                Get-Content $lg -Tail 10 | ForEach-Object { Write-Host $_ -ForegroundColor DarkGray }
+            }
         }
     }
-    Write-Host "Logs     : logs\resident.log (events) + logs\server.log (uvicorn output)"
+    Write-Host "Logs     : logs\resident.log (events) + logs\server.log + logs\server.err.log (uvicorn output)"
     exit 0
 }
 

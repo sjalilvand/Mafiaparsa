@@ -4,8 +4,9 @@
 # How it works:
 #   * probes http://127.0.0.1:<Port>/ every 30 seconds
 #   * after 3 failed probes: frees the port, starts the backend hidden
-#     (same invocation as run.ps1: venv python + uvicorn app.main:app),
-#     appends output to logs\server.log, events to logs\resident.log
+#     (venv python + uvicorn app.main:app, started directly - no cmd wrapper);
+#     uvicorn output goes to logs\server.log + logs\server.err.log, events to
+#     logs\resident.log
 #   * if the watchdog itself dies, the task relaunches it within 5 minutes;
 #     it then just watches the already-healthy server (no double start)
 #
@@ -25,6 +26,7 @@ $LogsDir = Join-Path $RepoRoot "logs"
 New-Item -ItemType Directory -Force -Path $LogsDir | Out-Null
 $LogFile = Join-Path $LogsDir "resident.log"
 $ServerLog = Join-Path $LogsDir "server.log"
+$ServerErrLog = Join-Path $LogsDir "server.err.log"
 $ConfigFile = Join-Path $PSScriptRoot "service-config.json"
 
 function Write-Log([string]$msg) {
@@ -39,11 +41,6 @@ function Rotate([string]$path, [int]$maxMb) {
             Move-Item $path ($path + ".old") -Force
         }
     } catch { }
-}
-
-function Quote-Path([string]$s) {
-    if ($s -like "* *") { return "`"$s`"" }
-    return $s
 }
 
 function Get-Python {
@@ -95,16 +92,15 @@ function Start-Server {
         return $false
     }
     Rotate $ServerLog 10
+    Rotate $ServerErrLog 10
     if ($env:OTP_DEV_MODE -ne "false") { $env:OTP_DEV_MODE = "true" }  # same default as run.ps1
-    # cmd /c quoting: with no spaces NO quotes at all; with spaces an extra
-    # outer pair so cmd preserves the inner ones (same fix as mafia-proxy.ps1 -
-    # without it cmd strips the first+last quote and the command breaks)
-    $line = ("{0} -m uvicorn app.main:app --host 0.0.0.0 --port {1} >> {2} 2>&1" -f
-        (Quote-Path $py), $Port, (Quote-Path $ServerLog))
-    if (($py -like "* *") -or ($ServerLog -like "* *")) { $line = "`"$line`"" }
-    $cmd = "/c $line"
+    # start python DIRECTLY with PowerShell-native redirection - no cmd /c
+    # wrapper, so the whole cmd quote-stripping bug class is gone
     try {
-        Start-Process -FilePath $env:ComSpec -ArgumentList $cmd -WorkingDirectory $backend -WindowStyle Hidden | Out-Null
+        Start-Process -FilePath $py `
+            -ArgumentList @("-m", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "$Port") `
+            -WorkingDirectory $backend -WindowStyle Hidden `
+            -RedirectStandardOutput $ServerLog -RedirectStandardError $ServerErrLog | Out-Null
         Write-Log ("server started on port {0} (python: {1})" -f $Port, $py)
         return $true
     } catch {
@@ -114,11 +110,13 @@ function Start-Server {
 }
 
 function Add-ServerLogTail {
-    # copy the tail of server.log into resident.log: the watchdog has no
-    # console, so without this the start failure reason stays invisible
-    if (Test-Path $ServerLog) {
-        Write-Log "--- last lines of logs\server.log (why the server fails) ---"
-        Get-Content $ServerLog -Tail 15 | ForEach-Object { Write-Log $_ }
+    # copy the tails of server.err.log / server.log into resident.log: the
+    # watchdog has no console, so without this the failure reason stays hidden
+    foreach ($f in @($ServerErrLog, $ServerLog)) {
+        if (Test-Path $f) {
+            Write-Log ("--- last lines of logs\{0} ---" -f (Split-Path -Leaf $f))
+            Get-Content $f -Tail 15 | ForEach-Object { Write-Log $_ }
+        }
     }
 }
 
